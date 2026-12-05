@@ -1,3 +1,6 @@
 [submodule "async"]
 	path = async
 	url = https://github.com/mmmmmcree/async.git
+[submodule "log"]
+	path = log
+	url = https://github.com/mmmmmcree/log.git
