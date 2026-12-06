@@ -10,3 +10,7 @@
 	path = window
 	url = https://github.com/mmmmmcree/window.git
 	branch = main
+[submodule "console"]
+	path = console
+	url = https://github.com/mmmmmcree/console.git
+	branch = main
