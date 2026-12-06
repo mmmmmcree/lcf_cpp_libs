@@ -6,3 +6,7 @@
 	path = log
 	url = https://github.com/mmmmmcree/log.git
 	branch = main
+[submodule "window"]
+	path = window
+	url = https://github.com/mmmmmcree/window.git
+	branch = main
