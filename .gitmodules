@@ -14,3 +14,7 @@
 	path = console
 	url = https://github.com/mmmmmcree/console.git
 	branch = main
+[submodule "gui"]
+	path = gui
+	url = https://github.com/mmmmmcree/gui.git
+	branch = master
