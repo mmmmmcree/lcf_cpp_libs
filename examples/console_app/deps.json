@@ -1,0 +1,9 @@
+{
+    "dependencies": {
+        "imgui": {
+            "git_repository": "https://github.com/ocornut/imgui.git",
+            "git_tag": "v1.91.9",
+            "git_shallow": true
+        }
+    }
+}
