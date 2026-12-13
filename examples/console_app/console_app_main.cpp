@@ -80,9 +80,9 @@ struct WindowHost
         if (m_window) { m_window.destroy(); }
     }
 
-    void feedEvent(const win::Event & ev) const
+    void feedEvent(const win::Event & event) const
     {
-        m_surface->feedEvent(ev, m_window.getStateSnapshot().getScale().getX());
+        m_surface->feedEvent(event, m_window.getStateSnapshot().getScale().getX());
     }
 
     win::Window m_window {};
@@ -291,13 +291,11 @@ private:
         (void)m_display.dispatchOsEvents();
         std::array<win::Event, 128> batch {};
         bool want_close_detached = false;
-
-        for (const auto & ev : m_display.drainEvents(batch)) {
-            WindowHost * host_p = this->hostForWindow(ev.getWindowId());
+        for (const auto & event : m_display.drainEvents(batch)) {
+            WindowHost * host_p = this->hostForWindow(event.getWindowId());
             if (not host_p) { continue; }
-            host_p->feedEvent(ev);
+            host_p->feedEvent(event);
             const bool is_main = (host_p == &m_main);
-
             std::visit([&](const auto & payload) {
                 using T = std::decay_t<decltype(payload)>;
                 if constexpr (std::is_same_v<T, win::CloseRequestedEvent>) {
@@ -308,9 +306,7 @@ private:
                 } else if constexpr (std::is_same_v<T, win::KeyPressedEvent>) {
                     if (not is_main) { return; }
                     if (payload.getKey() == win::KeyCode::eF11) {
-                        const auto mode = m_main.m_window.isFullscreen()
-                            ? win::WindowMode::eWindowed
-                            : win::WindowMode::eBorderlessFullscreen;
+                        const auto mode = m_main.m_window.isFullscreen() ? win::WindowMode::eWindowed : win::WindowMode::eBorderlessFullscreen;
                         m_main.m_window.setWindowMode(mode);
                     } else if (payload.getKey() == win::KeyCode::eGrave) {
                         if (win::has_flags(payload.getMods(), win::KeyModFlags::eControl)
@@ -319,9 +315,8 @@ private:
                         }
                     }
                 }
-            }, ev.getPayload());
+            }, event.getPayload());
         }
-
         if (want_close_detached) {
             m_detached.destroy();
             m_show_overlay_console = true;
@@ -376,8 +371,11 @@ int main(int argc, char ** argv)
         .setLevel(log::Level::eTrace)
         .setDispatchMode(log::DispatchMode::eSync)
         .setConsoleOptions(log::ConsoleSinkOptions {}.setColorMode(log::ColorMode::eAlways));
-    log::configure(log_options);
-    log::LogGuard log_guard {};
+    auto log_guard = log::configure(log_options);
+    if (not log_guard) {
+        std::cerr << std::format("log::configure failed: {}\n", log_guard.error().message());
+        return 1;
+    }
 
     lcf::console_app::ConsoleAppSession session {std::move(config)};
     return session.init() ? session.run() : 1;
