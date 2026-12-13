@@ -13,16 +13,16 @@ namespace lcf::console_app::imgui_backend {
 inline constexpr std::size_t k_input_buffer_bytes = 1024u;
 inline constexpr std::size_t k_filter_buffer_bytes = 128u;
 
-struct ConsoleWidgetActions
+struct ConsoleViewActions
 {
     bool m_request_toggle_detach = false;
     bool m_request_close_overlay = false;
 };
 
-class ConsoleWidget
+class ImGuiConsoleView
 {
 public:
-    ConsoleWidgetActions draw(lcf::console::Console & console, bool is_detached);
+    ConsoleViewActions draw(lcf::console::Console & console, bool is_detached);
 private:
     lcf::console::ReadBuffer m_read_buffer {};
     lcf::console::CompletionResult m_completion {};

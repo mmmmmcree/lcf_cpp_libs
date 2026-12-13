@@ -45,7 +45,7 @@ struct InputCallbackState
 
 void draw_toolbar(
     con::Console & console, const con::ConsoleSnapshot & snapshot, bool is_detached,
-    bool & auto_scroll, std::span<char> filter_buffer, ConsoleWidgetActions & actions);
+    bool & auto_scroll, std::span<char> filter_buffer, ConsoleViewActions & actions);
 void draw_output_region(
     const con::ReadBuffer & buffer, std::string_view filter,
     bool auto_scroll, std::uint64_t & last_total_lines, float footer_height);
@@ -62,9 +62,9 @@ std::string_view active_ghost_hint(
 
 } // namespace
 
-ConsoleWidgetActions ConsoleWidget::draw(con::Console & console, bool is_detached)
+ConsoleViewActions ImGuiConsoleView::draw(con::Console & console, bool is_detached)
 {
-    ConsoleWidgetActions actions {};
+    ConsoleViewActions actions {};
     const con::ConsoleSnapshot snapshot = console.getSnapshot();
     const con::InputState input_state = console.copyInputState();
     const std::string_view prompt = input_state.getPrompt().empty() ? std::string_view {"> "} : input_state.getPrompt();
@@ -318,7 +318,7 @@ int input_text_callback(ImGuiInputTextCallbackData * data)
 
 void draw_toolbar(
     con::Console & console, const con::ConsoleSnapshot & snapshot, bool is_detached,
-    bool & auto_scroll, std::span<char> filter_buffer, ConsoleWidgetActions & actions)
+    bool & auto_scroll, std::span<char> filter_buffer, ConsoleViewActions & actions)
 {
     if (ImGui::Button("Clear")) { console.clear(con::ConsoleClearFlags::eOutput); }
     ImGui::SameLine();

@@ -351,17 +351,17 @@ int main(int argc, char ** argv)
     namespace log = lcf::log;
 
     lcf::console_app::LaunchConfig config {};
-    cli::CommandRegistry startup {
+    cli::CommandRegistry launch_registry {
         cli::RegistryOptions {}
             .setName("lcf_example_console_app")
             .setDescription("Cross-library developer console app (lcf::console + lcf::cli + lcf::log + lcf::win).")};
-    cli::Command root = startup.root();
-    root.addFlag("--smoke", config.m_smoke_mode, "Run headless initialization smoke check and exit");
-    root.addOption("--title", config.m_title, "Main window title");
-    root.addOption("--width", config.m_width, "Initial logical window width");
-    root.addOption("--height", config.m_height, "Initial logical window height");
+    cli::Command launch_root = launch_registry.root();
+    launch_root.addFlag("--smoke", config.m_smoke_mode, "Run headless initialization smoke check and exit");
+    launch_root.addOption("--title", config.m_title, "Main window title");
+    launch_root.addOption("--width", config.m_width, "Initial logical window width");
+    launch_root.addOption("--height", config.m_height, "Initial logical window height");
 
-    const auto parsed = cli::utils::parse_argv(startup, argc, argv);
+    const auto parsed = cli::utils::parse_argv(launch_registry, argc, argv);
     if (not parsed) {
         std::cerr << std::format("Argument error: {}\n", parsed.error().getMessage());
         return 1;

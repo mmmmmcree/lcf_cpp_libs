@@ -74,9 +74,9 @@ public:
                 ImVec2(std::max(320.0f, disp_sz.x - pad * 2.0f), std::max(240.0f, disp_sz.y - top_y - pad)),
                 ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Console (In-Window)")) {
-                const auto widget_actions = m_console_view.draw(console, false);
-                actions.m_request_toggle_detach |= widget_actions.m_request_toggle_detach;
-                actions.m_request_close_overlay |= widget_actions.m_request_close_overlay;
+                const auto view_actions = m_console_view.draw(console, false);
+                actions.m_request_toggle_detach |= view_actions.m_request_toggle_detach;
+                actions.m_request_close_overlay |= view_actions.m_request_close_overlay;
             }
             ImGui::End();
         }
@@ -111,7 +111,7 @@ private:
     }
 private:
     std::unique_ptr<ib::WindowRenderer> m_renderer {};
-    ib::ConsoleWidget m_console_view {};
+    ib::ImGuiConsoleView m_console_view {};
 };
 
 class ImGuiUiBackend final : public UiBackend
