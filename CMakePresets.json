@@ -1,49 +1,89 @@
 {
-    "version": 6,
-    "cmakeMinimumRequired": {
-        "major": 3,
-        "minor": 28,
-        "patch": 0
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}"
     },
-    "configurePresets": [
-        {
-            "name": "base",
-            "hidden": true,
-            "generator": "Ninja Multi-Config",
-            "binaryDir": "${sourceDir}/build/${presetName}",
-            "cacheVariables": {
-                "CMAKE_CONFIGURATION_TYPES": "Debug;Release"
-            }
-        },
-        {
-            "name": "msvc",
-            "inherits": "base",
-            "condition": {
-                "type": "equals",
-                "lhs": "${hostSystemName}",
-                "rhs": "Windows"
-            },
-            "cacheVariables": {
-                "CMAKE_CXX_COMPILER": "cl"
-            },
-            "architecture": {
-                "value": "x64",
-                "strategy": "external"
-            }
-        },
-        {
-            "name": "clang",
-            "inherits": "base",
-            "cacheVariables": {
-                "CMAKE_CXX_COMPILER": "clang++"
-            }
-        },
-        {
-            "name": "gcc",
-            "inherits": "base",
-            "cacheVariables": {
-                "CMAKE_CXX_COMPILER": "g++"
-            }
-        }
-    ]
+    {
+      "name": "clang",
+      "displayName": "Clang",
+      "description": "Clang with Ninja Multi-Config",
+      "inherits": "base",
+      "generator": "Ninja Multi-Config",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_CONFIGURATION_TYPES": "Debug;Release;RelWithDebInfo;MinSizeRel"
+      }
+    },
+    {
+      "name": "gcc",
+      "displayName": "GCC",
+      "description": "GCC with Ninja Multi-Config",
+      "inherits": "base",
+      "generator": "Ninja Multi-Config",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_CONFIGURATION_TYPES": "Debug;Release;RelWithDebInfo;MinSizeRel"
+      }
+    },
+    {
+      "name": "msvc",
+      "displayName": "MSVC",
+      "description": "MSVC (x64) with Ninja Multi-Config",
+      "inherits": "base",
+      "generator": "Ninja Multi-Config",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_CONFIGURATION_TYPES": "Debug;Release;RelWithDebInfo;MinSizeRel"
+      },
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "clang-debug", "displayName": "Clang - Debug", "configurePreset": "clang", "configuration": "Debug" },
+    { "name": "clang-release", "displayName": "Clang - Release", "configurePreset": "clang", "configuration": "Release" },
+    { "name": "clang-relwithdebinfo", "displayName": "Clang - RelWithDebInfo", "configurePreset": "clang", "configuration": "RelWithDebInfo" },
+    { "name": "clang-minsizerel", "displayName": "Clang - MinSizeRel", "configurePreset": "clang", "configuration": "MinSizeRel" },
+    { "name": "gcc-debug", "displayName": "GCC - Debug", "configurePreset": "gcc", "configuration": "Debug" },
+    { "name": "gcc-release", "displayName": "GCC - Release", "configurePreset": "gcc", "configuration": "Release" },
+    { "name": "gcc-relwithdebinfo", "displayName": "GCC - RelWithDebInfo", "configurePreset": "gcc", "configuration": "RelWithDebInfo" },
+    { "name": "gcc-minsizerel", "displayName": "GCC - MinSizeRel", "configurePreset": "gcc", "configuration": "MinSizeRel" },
+    { "name": "msvc-debug", "displayName": "MSVC - Debug", "configurePreset": "msvc", "configuration": "Debug", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "msvc-release", "displayName": "MSVC - Release", "configurePreset": "msvc", "configuration": "Release", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "msvc-relwithdebinfo", "displayName": "MSVC - RelWithDebInfo", "configurePreset": "msvc", "configuration": "RelWithDebInfo", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "msvc-minsizerel", "displayName": "MSVC - MinSizeRel", "configurePreset": "msvc", "configuration": "MinSizeRel", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } }
+  ],
+  "testPresets": [
+    { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true } },
+    { "name": "clang-debug", "displayName": "Clang - Debug", "inherits": "test-base", "configurePreset": "clang", "configuration": "Debug" },
+    { "name": "clang-release", "displayName": "Clang - Release", "inherits": "test-base", "configurePreset": "clang", "configuration": "Release" },
+    { "name": "clang-relwithdebinfo", "displayName": "Clang - RelWithDebInfo", "inherits": "test-base", "configurePreset": "clang", "configuration": "RelWithDebInfo" },
+    { "name": "clang-minsizerel", "displayName": "Clang - MinSizeRel", "inherits": "test-base", "configurePreset": "clang", "configuration": "MinSizeRel" },
+    { "name": "gcc-debug", "displayName": "GCC - Debug", "inherits": "test-base", "configurePreset": "gcc", "configuration": "Debug" },
+    { "name": "gcc-release", "displayName": "GCC - Release", "inherits": "test-base", "configurePreset": "gcc", "configuration": "Release" },
+    { "name": "gcc-relwithdebinfo", "displayName": "GCC - RelWithDebInfo", "inherits": "test-base", "configurePreset": "gcc", "configuration": "RelWithDebInfo" },
+    { "name": "gcc-minsizerel", "displayName": "GCC - MinSizeRel", "inherits": "test-base", "configurePreset": "gcc", "configuration": "MinSizeRel" },
+    { "name": "msvc-debug", "displayName": "MSVC - Debug", "inherits": "test-base", "configurePreset": "msvc", "configuration": "Debug", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "msvc-release", "displayName": "MSVC - Release", "inherits": "test-base", "configurePreset": "msvc", "configuration": "Release", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "msvc-relwithdebinfo", "displayName": "MSVC - RelWithDebInfo", "inherits": "test-base", "configurePreset": "msvc", "configuration": "RelWithDebInfo", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } },
+    { "name": "msvc-minsizerel", "displayName": "MSVC - MinSizeRel", "inherits": "test-base", "configurePreset": "msvc", "configuration": "MinSizeRel", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" } }
+  ]
 }

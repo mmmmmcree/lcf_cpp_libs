@@ -1,1 +1,3 @@
+# Local CMake user presets (out-of-source build directories self-ignore via generated .gitignore)
+CMakeUserPresets.json
 /async-pre-rebuild/
