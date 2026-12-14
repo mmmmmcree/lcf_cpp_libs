@@ -180,13 +180,21 @@ void TerminalSession::sendFocus(bool focused)
 void TerminalSession::resize(vt::TerminalSize size)
 {
     if (not size.isValid()) { return; }
+    bool need_vterm_resize = false;
+    bool need_pty_resize = false;
     {
         std::scoped_lock lock {m_state_mutex};
-        if (m_size == size) { return; }
+        const bool running = m_running.load(std::memory_order_acquire);
+        need_vterm_resize = (m_size != size);
+        need_pty_resize = running and (m_pty_size != size);
+        if (not need_vterm_resize and not need_pty_resize) { return; }
         m_size = size;
     }
-    if (m_vterm) { (void)m_vterm.resize(size); }
-    if (this->isRunning()) { (void)m_pty.resize({size.getCols(), size.getRows()}); }
+    if (need_vterm_resize and m_vterm) { (void)m_vterm.resize(size); }
+    if (need_pty_resize and not m_pty.resize({size.getCols(), size.getRows()})) {
+        std::scoped_lock lock {m_state_mutex};
+        m_pty_size = size;
+    }
 }
 
 void TerminalSession::setWorkingDirectory(std::string_view dir)
@@ -254,8 +262,8 @@ void TerminalSession::processPendingRequest()
         request = std::exchange(m_pending_request, std::monostate {});
         m_request_in_flight = not std::holds_alternative<std::monostate>(request);
     }
-    if (const auto * spawn_p = std::get_if<SpawnRequest>(&request)) {
-        this->executeSpawn(*spawn_p);
+    if (auto * spawn_p = std::get_if<SpawnRequest>(&request)) {
+        this->executeSpawn(std::move(*spawn_p));
     } else if (std::holds_alternative<StopRequest>(request)) {
         this->executeStop();
     }
@@ -269,16 +277,22 @@ void TerminalSession::processPendingRequest()
     }
 }
 
-void TerminalSession::executeSpawn(const SpawnRequest & request)
+void TerminalSession::executeSpawn(SpawnRequest request)
 {
     if (m_running.load(std::memory_order_acquire)) { m_pty.close(); }
-    m_vterm.reset();
+
+    vt::TerminalSize spawn_size {};
     {
         std::scoped_lock lock {m_state_mutex};
+        spawn_size = m_size;
+        m_pty_size = {0u, 0u};
         m_last_exit.reset();
         m_started_once = true;
     }
+    m_vterm.reset();
+    (void)m_vterm.resize(spawn_size);
 
+    request.m_options.setSize({spawn_size.getCols(), spawn_size.getRows()});
     const std::error_code ec = m_pty.spawn(request.m_options);
     if (ec) {
         m_running.store(false, std::memory_order_release);
@@ -287,10 +301,20 @@ void TerminalSession::executeSpawn(const SpawnRequest & request)
         return;
     }
 
+    vt::TerminalSize latest_size {};
     {
         std::scoped_lock lock {m_state_mutex};
         m_label = request.m_label;
+        m_pty_size = spawn_size;
         m_running.store(true, std::memory_order_release);
+        latest_size = m_size;
+    }
+    if (latest_size != spawn_size) {
+        (void)m_vterm.resize(latest_size);
+        if (not m_pty.resize({latest_size.getCols(), latest_size.getRows()})) {
+            std::scoped_lock lock {m_state_mutex};
+            m_pty_size = latest_size;
+        }
     }
     this->notifyUi();
 }
@@ -299,7 +323,11 @@ void TerminalSession::executeStop()
 {
     if (not m_running.load(std::memory_order_acquire)) { return; }
     m_pty.close();
-    m_running.store(false, std::memory_order_release);
+    {
+        std::scoped_lock lock {m_state_mutex};
+        m_pty_size = {0u, 0u};
+        m_running.store(false, std::memory_order_release);
+    }
     m_vterm.feed("\r\n\x1B[90m[terminal session stopped]\x1B[0m\r\n");
     this->notifyUi();
 }
@@ -314,6 +342,7 @@ void TerminalSession::onPtyExit(pty::ExitStatus status)
     {
         std::scoped_lock lock {m_state_mutex};
         m_last_exit = status;
+        m_pty_size = {0u, 0u};
         m_running.store(false, std::memory_order_release);
     }
     m_vterm.flushSynchronizedOutput();

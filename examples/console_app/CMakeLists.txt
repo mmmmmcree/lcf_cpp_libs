@@ -47,7 +47,10 @@ target_include_directories(${console_app_target}_imgui PUBLIC
     "${imgui_SOURCE_DIR}"
     "${imgui_SOURCE_DIR}/backends"
 )
-target_compile_definitions(${console_app_target}_imgui PRIVATE ${imgui_backend_defines})
+target_compile_definitions(${console_app_target}_imgui
+    PUBLIC IMGUI_USE_WCHAR32
+    PRIVATE ${imgui_backend_defines}
+)
 target_link_libraries(${console_app_target}_imgui PUBLIC ${imgui_backend_libs})
 set_target_properties(${console_app_target}_imgui PROPERTIES
     CXX_STANDARD 23

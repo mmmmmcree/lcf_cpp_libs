@@ -2,11 +2,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <span>
+#include <string>
+#include <string_view>
 #include <variant>
+#include <vector>
 
 namespace win = lcf::win;
 
@@ -148,12 +153,23 @@ void sync_mods(ImGuiIO & io, win::KeyModFlags mods) noexcept
 
 const ImWchar * terminal_base_glyph_ranges() noexcept
 {
-    static constexpr std::array<ImWchar, 11> k_ranges {{
+    static constexpr std::array<ImWchar, 15> k_ranges {{
         0x0020, 0x00FF, // Basic Latin + Latin-1 Supplement
         0x2000, 0x206F, // General Punctuation
         0x2190, 0x21FF, // Arrows
-        0x2500, 0x259F, // Box Drawing + Block Elements
-        0x25A0, 0x28FF, // Geometric Shapes, Misc Symbols, Dingbats, Braille Patterns
+        0x2300, 0x23FF, // Misc Technical / IEC Power
+        0x2500, 0x28FF, // Box Drawing, Block Elements, Geometric, Misc Symbols, Dingbats, Braille
+        0x2B00, 0x2BFF, // Misc Symbols & Arrows
+        0xE000, 0xF8FF, // Nerd Font / Powerline BMP Private Use Area
+        0,
+    }};
+    return k_ranges.data();
+}
+
+const ImWchar * terminal_nerd_ext_glyph_ranges() noexcept
+{
+    static constexpr std::array<ImWchar, 3> k_ranges {{
+        0xF0001, 0xF1AF0, // Nerd Font v3 Material Design Icons
         0,
     }};
     return k_ranges.data();
@@ -161,44 +177,141 @@ const ImWchar * terminal_base_glyph_ranges() noexcept
 
 const ImWchar * terminal_symbol_glyph_ranges() noexcept
 {
-    static constexpr std::array<ImWchar, 7> k_ranges {{
+    static constexpr std::array<ImWchar, 11> k_ranges {{
+        0x2000, 0x206F, // General Punctuation
         0x2190, 0x21FF, // Arrows
-        0x2500, 0x259F, // Box Drawing + Block Elements
-        0x25A0, 0x28FF, // Geometric Shapes, Misc Symbols, Dingbats, Braille Patterns
+        0x2300, 0x23FF, // Misc Technical
+        0x2500, 0x28FF, // Box Drawing, Block Elements, Geometric, Misc Symbols, Dingbats, Braille
+        0x2B00, 0x2BFF, // Misc Symbols & Arrows
         0,
     }};
     return k_ranges.data();
 }
 
-const char * find_existing_font(std::span<const char * const> candidates)
+std::string ascii_lower(std::string_view text)
 {
-    for (const char * path : candidates) {
-        if (path and std::filesystem::exists(path)) { return path; }
+    std::string out;
+    out.reserve(text.size());
+    for (const unsigned char ch : text) {
+        out.push_back(static_cast<char>(std::tolower(ch)));
     }
-    return nullptr;
+    return out;
 }
 
-void merge_font_if_present(
-    ImGuiIO & io, std::span<const char * const> candidates, float font_px, const ImWchar * ranges)
+std::string get_env_string(const char * name)
 {
-    const char * path = find_existing_font(candidates);
-    if (not path) { return; }
+#if defined(_WIN32)
+    char * raw = nullptr;
+    std::size_t len = 0;
+    if (_dupenv_s(&raw, &len, name) != 0 or not raw) { return {}; }
+    std::string out {raw};
+    std::free(raw);
+    return out;
+#else
+    const char * raw = std::getenv(name);
+    return raw ? std::string {raw} : std::string {};
+#endif
+}
+
+int score_nerd_font_filename(std::string_view lower_name) noexcept
+{
+    if (not lower_name.ends_with(".ttf") and not lower_name.ends_with(".otf")) { return -1; }
+    if (lower_name.find("nerdfont") == std::string_view::npos and lower_name.find("nerd font") == std::string_view::npos) {
+        return -1;
+    }
+    if (lower_name.find("bold") != std::string_view::npos or lower_name.find("italic") != std::string_view::npos
+        or lower_name.find("oblique") != std::string_view::npos or lower_name.find("light") != std::string_view::npos
+        or lower_name.find("thin") != std::string_view::npos) {
+        return -1;
+    }
+
+    int score = 10;
+    if (lower_name.find("regular") != std::string_view::npos) { score += 40; }
+    if (lower_name.find("nerdfontmono") != std::string_view::npos or lower_name.find("nerd font mono") != std::string_view::npos) {
+        score += 100;
+    } else if (lower_name.find("propo") != std::string_view::npos) {
+        score -= 30;
+    }
+    if (lower_name.find("caskaydia") != std::string_view::npos or lower_name.find("cascadia") != std::string_view::npos) {
+        score += 25;
+    } else if (lower_name.find("jetbrains") != std::string_view::npos or lower_name.find("meslo") != std::string_view::npos) {
+        score += 20;
+    } else if (lower_name.find("firacode") != std::string_view::npos or lower_name.find("hack") != std::string_view::npos) {
+        score += 15;
+    }
+    return score;
+}
+
+std::string find_best_nerd_font(std::span<const std::filesystem::path> search_dirs)
+{
+    std::string best_path;
+    int best_score = -1;
+    for (const std::filesystem::path & dir : search_dirs) {
+        std::error_code ec;
+        if (dir.empty() or not std::filesystem::is_directory(dir, ec)) { continue; }
+        for (const auto & entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (ec or not entry.is_regular_file(ec)) { continue; }
+            const std::string lower = ascii_lower(entry.path().filename().string());
+            const int score = score_nerd_font_filename(lower);
+            if (score > best_score) {
+                best_score = score;
+                best_path = entry.path().string();
+            }
+        }
+    }
+    return best_path;
+}
+
+std::string find_existing_font(std::span<const char * const> candidates)
+{
+    std::error_code ec;
+    for (const char * path : candidates) {
+        if (path and std::filesystem::exists(path, ec)) { return std::string {path}; }
+    }
+    return {};
+}
+
+void merge_font_file(
+    ImGuiIO & io, std::string_view path, float font_px, const ImWchar * ranges, int oversample_h = 1)
+{
+    if (path.empty()) { return; }
+    std::error_code ec;
+    if (not std::filesystem::exists(path, ec)) { return; }
     ImFontConfig merge_cfg {};
     merge_cfg.MergeMode = true;
-    (void)io.Fonts->AddFontFromFileTTF(path, font_px, &merge_cfg, ranges);
+    merge_cfg.OversampleH = oversample_h;
+    merge_cfg.OversampleV = 1;
+    (void)io.Fonts->AddFontFromFileTTF(std::string {path}.c_str(), font_px, &merge_cfg, ranges);
 }
 
 bool load_terminal_fonts(ImGuiIO & io, float font_px)
 {
+    std::vector<std::filesystem::path> nerd_dirs;
 #if defined(_WIN32)
+    nerd_dirs.emplace_back("C:/Windows/Fonts");
+    if (const std::string local_app_data = get_env_string("LOCALAPPDATA"); not local_app_data.empty()) {
+        nerd_dirs.push_back(std::filesystem::path {local_app_data} / "Microsoft" / "Windows" / "Fonts");
+    }
     constexpr std::array<const char *, 2> k_mono {{"C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consola.ttf"}};
-    constexpr std::array<const char *, 1> k_sym {{"C:/Windows/Fonts/seguisym.ttf"}};
+    constexpr std::array<const char *, 3> k_sym {{
+        "C:/Windows/Fonts/CascadiaMono.ttf",
+        "C:/Windows/Fonts/seguisym.ttf",
+        "C:/Windows/Fonts/seguiemj.ttf",
+    }};
     constexpr std::array<const char *, 1> k_cjk {{"C:/Windows/Fonts/msyh.ttc"}};
 #elif defined(__APPLE__)
+    if (const std::string home = get_env_string("HOME"); not home.empty()) {
+        nerd_dirs.push_back(std::filesystem::path {home} / "Library" / "Fonts");
+    }
+    nerd_dirs.emplace_back("/Library/Fonts");
     constexpr std::array<const char *, 1> k_mono {{"/System/Library/Fonts/Menlo.ttc"}};
     constexpr std::array<const char *, 1> k_sym {{"/System/Library/Fonts/Apple Symbols.ttf"}};
     constexpr std::array<const char *, 1> k_cjk {{"/System/Library/Fonts/PingFang.ttc"}};
 #elif defined(__linux__)
+    if (const std::string home = get_env_string("HOME"); not home.empty()) {
+        nerd_dirs.push_back(std::filesystem::path {home} / ".local" / "share" / "fonts");
+    }
+    nerd_dirs.emplace_back("/usr/share/fonts");
     constexpr std::array<const char *, 2> k_mono {{
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
@@ -210,13 +323,28 @@ bool load_terminal_fonts(ImGuiIO & io, float font_px)
     constexpr std::array<const char *, 0> k_sym {};
     constexpr std::array<const char *, 0> k_cjk {};
 #endif
-    const char * mono_path = find_existing_font(k_mono);
-    if (not mono_path) { return false; }
-    if (io.Fonts->AddFontFromFileTTF(mono_path, font_px, nullptr, terminal_base_glyph_ranges()) == nullptr) {
+
+    const std::string nerd_path = find_best_nerd_font(nerd_dirs);
+    const std::string primary_path = not nerd_path.empty() ? nerd_path : find_existing_font(k_mono);
+    if (primary_path.empty()) { return false; }
+
+    ImFontConfig primary_cfg {};
+    primary_cfg.OversampleH = 1;
+    primary_cfg.OversampleV = 1;
+    if (io.Fonts->AddFontFromFileTTF(primary_path.c_str(), font_px, &primary_cfg, terminal_base_glyph_ranges()) == nullptr) {
         return false;
     }
-    merge_font_if_present(io, k_sym, font_px, terminal_symbol_glyph_ranges());
-    merge_font_if_present(io, k_cjk, font_px, io.Fonts->GetGlyphRangesChineseFull());
+    if (not nerd_path.empty()) {
+        merge_font_file(io, nerd_path, font_px, terminal_nerd_ext_glyph_ranges(), 1);
+    }
+    for (const char * sym_path : k_sym) {
+        if (sym_path and primary_path != sym_path) {
+            merge_font_file(io, sym_path, font_px, terminal_symbol_glyph_ranges(), 1);
+        }
+    }
+    if (const std::string cjk_path = find_existing_font(k_cjk); not cjk_path.empty()) {
+        merge_font_file(io, cjk_path, font_px, io.Fonts->GetGlyphRangesChineseFull(), 1);
+    }
     return true;
 }
 

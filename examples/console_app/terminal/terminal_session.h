@@ -69,7 +69,7 @@ private:
 
     void ioThreadMain();
     void processPendingRequest();
-    void executeSpawn(const SpawnRequest & request);
+    void executeSpawn(SpawnRequest request);
     void executeStop();
     void onPtyOutput(std::string_view raw_bytes);
     void onPtyExit(lcf::pty::ExitStatus status);
@@ -89,6 +89,7 @@ private:
     std::string m_working_directory {};
     std::string m_label {};
     lcf::vterm::TerminalSize m_size {100u, 32u};
+    lcf::vterm::TerminalSize m_pty_size {0u, 0u};
     std::optional<lcf::pty::ExitStatus> m_last_exit {};
     bool m_started_once = false;
     bool m_request_in_flight = false;

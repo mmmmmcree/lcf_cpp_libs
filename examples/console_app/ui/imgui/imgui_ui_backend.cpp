@@ -185,10 +185,6 @@ private:
         const ImGuiTabItemFlags term_flags = m_select_terminal_tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
         m_select_terminal_tab = false;
         if (ImGui::BeginTabItem("Terminal", nullptr, term_flags)) {
-            if (not terminal_session.getStatus().m_started_once) {
-                terminal_session.startDefaultShell();
-                m_terminal_view.requestFocus();
-            }
             const auto term_actions = m_terminal_view.draw(terminal_session, is_detached);
             actions.m_request_toggle_detach |= term_actions.m_request_toggle_detach;
             actions.m_request_close_overlay |= term_actions.m_request_close_overlay;

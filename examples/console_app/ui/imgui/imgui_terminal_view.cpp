@@ -289,6 +289,10 @@ TerminalViewActions ImGuiTerminalView::draw(TerminalSession & session, bool is_d
         const ImVec2 canvas_max {canvas_min.x + std::max(1.0f, avail.x), canvas_min.y + std::max(1.0f, avail.y)};
 
         this->syncScreen(session, avail.x, avail.y, cell_w, cell_h);
+        if (not status.m_started_once) {
+            session.startDefaultShell();
+            m_focus_next = true;
+        }
 
         const bool canvas_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
         this->handleMouse(session, canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h, canvas_hovered);
