@@ -85,6 +85,7 @@ bool TerminalSession::init(vt::AnyWakeableRef ui_wake)
     m_pty.setOutputCallback([this](std::string_view chunk) { this->onPtyOutput(chunk); });
     m_pty.setExitCallback([this](pty::ExitStatus status) { this->onPtyExit(status); });
 
+    m_output_batch.reserve(16384u);
     m_stopping.store(false, std::memory_order_release);
     m_io_thread = std::thread([this] { this->ioThreadMain(); });
     return true;
@@ -180,21 +181,20 @@ void TerminalSession::sendFocus(bool focused)
 void TerminalSession::resize(vt::TerminalSize size)
 {
     if (not size.isValid()) { return; }
-    bool need_vterm_resize = false;
-    bool need_pty_resize = false;
+    if (this->isRunning()) {
+        {
+            std::scoped_lock req_lock {m_request_mutex};
+            m_pending_resize = size;
+        }
+        m_pty.wake();
+        return;
+    }
     {
         std::scoped_lock lock {m_state_mutex};
-        const bool running = m_running.load(std::memory_order_acquire);
-        need_vterm_resize = (m_size != size);
-        need_pty_resize = running and (m_pty_size != size);
-        if (not need_vterm_resize and not need_pty_resize) { return; }
+        if (m_size == size) { return; }
         m_size = size;
     }
-    if (need_vterm_resize and m_vterm) { (void)m_vterm.resize(size); }
-    if (need_pty_resize and not m_pty.resize({size.getCols(), size.getRows()})) {
-        std::scoped_lock lock {m_state_mutex};
-        m_pty_size = size;
-    }
+    if (m_vterm) { (void)m_vterm.resize(size); }
 }
 
 void TerminalSession::setWorkingDirectory(std::string_view dir)
@@ -230,6 +230,7 @@ std::expected<bool, std::error_code> TerminalSession::readScreen(
     vt::ScreenBuffer & target, std::size_t scroll_offset) const noexcept
 {
     if (not m_vterm) { return false; }
+    std::shared_lock gate {m_screen_gate_mutex};
     return m_vterm.readScreen(target, scroll_offset);
 }
 
@@ -247,11 +248,23 @@ void TerminalSession::ioThreadMain()
 {
     while (not m_stopping.load(std::memory_order_acquire)) {
         this->processPendingRequest();
+        this->processPendingResize();
         m_pty.drainReadyIo();
+        this->flushOutputBatch();
         if (m_stopping.load(std::memory_order_acquire)) { break; }
         if (m_pty.canWait()) { (void)m_pty.wait(); }
     }
     m_pty.close();
+}
+
+void TerminalSession::processPendingResize()
+{
+    std::optional<vt::TerminalSize> pending {};
+    {
+        std::scoped_lock lock {m_request_mutex};
+        pending = std::exchange(m_pending_resize, std::nullopt);
+    }
+    if (pending.has_value()) { this->executeResize(*pending); }
 }
 
 void TerminalSession::processPendingRequest()
@@ -280,10 +293,17 @@ void TerminalSession::processPendingRequest()
 void TerminalSession::executeSpawn(SpawnRequest request)
 {
     if (m_running.load(std::memory_order_acquire)) { m_pty.close(); }
+    m_output_batch.clear();
 
+    std::optional<vt::TerminalSize> queued_resize {};
+    {
+        std::scoped_lock req_lock {m_request_mutex};
+        queued_resize = std::exchange(m_pending_resize, std::nullopt);
+    }
     vt::TerminalSize spawn_size {};
     {
-        std::scoped_lock lock {m_state_mutex};
+        std::scoped_lock state_lock {m_state_mutex};
+        if (queued_resize.has_value()) { m_size = *queued_resize; }
         spawn_size = m_size;
         m_pty_size = {0u, 0u};
         m_last_exit.reset();
@@ -310,11 +330,8 @@ void TerminalSession::executeSpawn(SpawnRequest request)
         latest_size = m_size;
     }
     if (latest_size != spawn_size) {
-        (void)m_vterm.resize(latest_size);
-        if (not m_pty.resize({latest_size.getCols(), latest_size.getRows()})) {
-            std::scoped_lock lock {m_state_mutex};
-            m_pty_size = latest_size;
-        }
+        this->executeResize(latest_size);
+        return;
     }
     this->notifyUi();
 }
@@ -323,6 +340,7 @@ void TerminalSession::executeStop()
 {
     if (not m_running.load(std::memory_order_acquire)) { return; }
     m_pty.close();
+    m_output_batch.clear();
     {
         std::scoped_lock lock {m_state_mutex};
         m_pty_size = {0u, 0u};
@@ -332,13 +350,61 @@ void TerminalSession::executeStop()
     this->notifyUi();
 }
 
+void TerminalSession::executeResize(vt::TerminalSize size)
+{
+    if (not size.isValid()) { return; }
+    this->flushOutputBatch();
+
+    if (not m_running.load(std::memory_order_acquire)) {
+        {
+            std::scoped_lock lock {m_state_mutex};
+            if (m_size == size) { return; }
+            m_size = size;
+        }
+        (void)m_vterm.resize(size);
+        this->notifyUi();
+        return;
+    }
+
+    {
+        std::scoped_lock lock {m_state_mutex};
+        if (m_pty_size == size and m_size == size) { return; }
+    }
+    if (m_pty.resize({size.getCols(), size.getRows()})) { return; }
+
+    // Let ConPTY's immediate repaint chunk (~0.3ms) land before flipping vterm size, so UI jumps cleanly in 1 frame.
+    const auto settle_deadline = pty::PseudoTerminal::clock_t::now() + std::chrono::milliseconds(8);
+    if (m_pty.canWait()) { (void)m_pty.waitUntil(settle_deadline); }
+    m_pty.drainReadyIo();
+
+    {
+        std::unique_lock gate {m_screen_gate_mutex};
+        (void)m_vterm.resize(size);
+        this->flushOutputBatch();
+    }
+    {
+        std::scoped_lock lock {m_state_mutex};
+        m_size = size;
+        m_pty_size = size;
+    }
+    this->notifyUi();
+}
+
+void TerminalSession::flushOutputBatch()
+{
+    if (m_output_batch.empty() or not m_vterm) { return; }
+    m_vterm.feed(m_output_batch);
+    m_output_batch.clear();
+}
+
 void TerminalSession::onPtyOutput(std::string_view raw_bytes)
 {
-    m_vterm.feed(raw_bytes);
+    m_output_batch.append(raw_bytes);
 }
 
 void TerminalSession::onPtyExit(pty::ExitStatus status)
 {
+    this->flushOutputBatch();
     {
         std::scoped_lock lock {m_state_mutex};
         m_last_exit = status;

@@ -288,7 +288,7 @@ TerminalViewActions ImGuiTerminalView::draw(TerminalSession & session, bool is_d
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const ImVec2 canvas_max {canvas_min.x + std::max(1.0f, avail.x), canvas_min.y + std::max(1.0f, avail.y)};
 
-        this->syncScreen(session, avail.x, avail.y, cell_w, cell_h);
+        this->syncScreen(session, status, avail.x, avail.y, cell_w, cell_h);
         if (not status.m_started_once) {
             session.startDefaultShell();
             m_focus_next = true;
@@ -377,11 +377,14 @@ void ImGuiTerminalView::drawToolbar(
 
     ImGui::SameLine();
     if (status.m_running) {
-        const std::string badge = std::format(
+        std::string badge = std::format(
             "{}  {}x{}{}",
             status.m_label.empty() ? std::string_view {"running"} : std::string_view {status.m_label},
             status.m_size.getCols(), status.m_size.getRows(),
             m_screen.isAlternateScreen() ? "  [alt]" : "");
+        if (m_pending_size.has_value() and *m_pending_size != status.m_size) {
+            badge.append(std::format(" -> {}x{}", m_pending_size->getCols(), m_pending_size->getRows()));
+        }
         ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", badge.c_str());
     } else if (status.m_last_exit.has_value()) {
         const std::string badge = std::format(
@@ -404,7 +407,7 @@ void ImGuiTerminalView::drawToolbar(
 }
 
 void ImGuiTerminalView::syncScreen(
-    TerminalSession & session, float avail_w, float avail_h, float cell_w, float cell_h)
+    TerminalSession & session, const TerminalViewStatus & status, float avail_w, float avail_h, float cell_w, float cell_h)
 {
     const vt::ScreenBufferCapacity cap = session.getScreenBufferCapacity();
     if (not m_reserved and cap.getMaxCols() > 0u and cap.getMaxRows() > 0u) {
@@ -416,7 +419,32 @@ void ImGuiTerminalView::syncScreen(
     const int max_rows = std::max<int>(4, cap.getMaxRows());
     const int cols = std::clamp(static_cast<int>(std::floor((avail_w - k_canvas_pad_x * 2.0f) / cell_w)), 20, max_cols);
     const int rows = std::clamp(static_cast<int>(std::floor((avail_h - k_canvas_pad_y * 2.0f) / cell_h)), 4, max_rows);
-    session.resize({static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)});
+    const vt::TerminalSize desired {static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)};
+
+    constexpr double k_drag_resize_debounce_seconds = 0.12;
+    if (not status.m_started_once or not m_committed_size.isValid()) {
+        session.resize(desired);
+        m_committed_size = desired;
+        m_measured_size = desired;
+        m_pending_size.reset();
+    } else if (desired != m_committed_size) {
+        const double now = ImGui::GetTime();
+        if (desired != m_measured_size) {
+            m_measured_size = desired;
+            m_size_changed_at = now;
+        }
+        m_pending_size = desired;
+        const bool dragging = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        const bool settled = (now - m_size_changed_at) >= k_drag_resize_debounce_seconds;
+        if (not dragging or settled) {
+            session.resize(desired);
+            m_committed_size = desired;
+            m_pending_size.reset();
+        }
+    } else {
+        m_measured_size = desired;
+        m_pending_size.reset();
+    }
 
     (void)session.readScreen(m_screen, m_scroll_offset);
     m_scroll_offset = m_screen.getScrollOffset();

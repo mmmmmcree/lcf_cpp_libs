@@ -29,7 +29,7 @@ private:
     void drawToolbar(
         TerminalSession & session, const TerminalViewStatus & status,
         bool is_detached, TerminalViewActions & actions);
-    void syncScreen(TerminalSession & session, float avail_w, float avail_h, float cell_w, float cell_h);
+    void syncScreen(TerminalSession & session, const TerminalViewStatus & status, float avail_w, float avail_h, float cell_w, float cell_h);
     void drawGrid(float origin_x, float origin_y, float cell_w, float cell_h) const;
     void drawCursor(float origin_x, float origin_y, float cell_w, float cell_h) const;
     void handleMouse(
@@ -55,6 +55,10 @@ private:
     lcf::vterm::GridPosition m_last_mouse_cell {};
     lcf::vterm::MouseButton m_held_mouse_button = lcf::vterm::MouseButton::eNone;
     bool m_has_last_mouse_cell = false;
+    lcf::vterm::TerminalSize m_committed_size {0u, 0u};
+    lcf::vterm::TerminalSize m_measured_size {0u, 0u};
+    std::optional<lcf::vterm::TerminalSize> m_pending_size {};
+    double m_size_changed_at = 0.0;
 };
 
 } // namespace lcf::console_app::imgui_backend

@@ -10,6 +10,7 @@
 #include <memory_resource>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -69,8 +70,11 @@ private:
 
     void ioThreadMain();
     void processPendingRequest();
+    void processPendingResize();
     void executeSpawn(SpawnRequest request);
     void executeStop();
+    void executeResize(lcf::vterm::TerminalSize size);
+    void flushOutputBatch();
     void onPtyOutput(std::string_view raw_bytes);
     void onPtyExit(lcf::pty::ExitStatus status);
     void postRequest(PendingRequest request);
@@ -81,10 +85,13 @@ private:
     lcf::vterm::VirtualTerminal m_vterm {};
     std::thread m_io_thread {};
     mutable std::mutex m_state_mutex {};
+    mutable std::shared_mutex m_screen_gate_mutex {};
     std::mutex m_request_mutex {};
     std::mutex m_paste_mutex {};
     std::condition_variable m_idle_cv {};
     PendingRequest m_pending_request {};
+    std::optional<lcf::vterm::TerminalSize> m_pending_resize {};
+    std::pmr::string m_output_batch {};
     std::pmr::string m_paste_scratch {};
     std::string m_working_directory {};
     std::string m_label {};
