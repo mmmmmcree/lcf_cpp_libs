@@ -5,6 +5,7 @@
 #include <cfloat>
 #include <cmath>
 #include <filesystem>
+#include <span>
 #include <variant>
 
 namespace win = lcf::win;
@@ -145,6 +146,80 @@ void sync_mods(ImGuiIO & io, win::KeyModFlags mods) noexcept
     io.AddKeyEvent(ImGuiMod_Super, win::has_flags(mods, win::KeyModFlags::eSuper));
 }
 
+const ImWchar * terminal_base_glyph_ranges() noexcept
+{
+    static constexpr std::array<ImWchar, 11> k_ranges {{
+        0x0020, 0x00FF, // Basic Latin + Latin-1 Supplement
+        0x2000, 0x206F, // General Punctuation
+        0x2190, 0x21FF, // Arrows
+        0x2500, 0x259F, // Box Drawing + Block Elements
+        0x25A0, 0x28FF, // Geometric Shapes, Misc Symbols, Dingbats, Braille Patterns
+        0,
+    }};
+    return k_ranges.data();
+}
+
+const ImWchar * terminal_symbol_glyph_ranges() noexcept
+{
+    static constexpr std::array<ImWchar, 7> k_ranges {{
+        0x2190, 0x21FF, // Arrows
+        0x2500, 0x259F, // Box Drawing + Block Elements
+        0x25A0, 0x28FF, // Geometric Shapes, Misc Symbols, Dingbats, Braille Patterns
+        0,
+    }};
+    return k_ranges.data();
+}
+
+const char * find_existing_font(std::span<const char * const> candidates)
+{
+    for (const char * path : candidates) {
+        if (path and std::filesystem::exists(path)) { return path; }
+    }
+    return nullptr;
+}
+
+void merge_font_if_present(
+    ImGuiIO & io, std::span<const char * const> candidates, float font_px, const ImWchar * ranges)
+{
+    const char * path = find_existing_font(candidates);
+    if (not path) { return; }
+    ImFontConfig merge_cfg {};
+    merge_cfg.MergeMode = true;
+    (void)io.Fonts->AddFontFromFileTTF(path, font_px, &merge_cfg, ranges);
+}
+
+bool load_terminal_fonts(ImGuiIO & io, float font_px)
+{
+#if defined(_WIN32)
+    constexpr std::array<const char *, 2> k_mono {{"C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consola.ttf"}};
+    constexpr std::array<const char *, 1> k_sym {{"C:/Windows/Fonts/seguisym.ttf"}};
+    constexpr std::array<const char *, 1> k_cjk {{"C:/Windows/Fonts/msyh.ttc"}};
+#elif defined(__APPLE__)
+    constexpr std::array<const char *, 1> k_mono {{"/System/Library/Fonts/Menlo.ttc"}};
+    constexpr std::array<const char *, 1> k_sym {{"/System/Library/Fonts/Apple Symbols.ttf"}};
+    constexpr std::array<const char *, 1> k_cjk {{"/System/Library/Fonts/PingFang.ttc"}};
+#elif defined(__linux__)
+    constexpr std::array<const char *, 2> k_mono {{
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    }};
+    constexpr std::array<const char *, 1> k_sym {{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}};
+    constexpr std::array<const char *, 1> k_cjk {{"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"}};
+#else
+    constexpr std::array<const char *, 0> k_mono {};
+    constexpr std::array<const char *, 0> k_sym {};
+    constexpr std::array<const char *, 0> k_cjk {};
+#endif
+    const char * mono_path = find_existing_font(k_mono);
+    if (not mono_path) { return false; }
+    if (io.Fonts->AddFontFromFileTTF(mono_path, font_px, nullptr, terminal_base_glyph_ranges()) == nullptr) {
+        return false;
+    }
+    merge_font_if_present(io, k_sym, font_px, terminal_symbol_glyph_ranges());
+    merge_font_if_present(io, k_cjk, font_px, io.Fonts->GetGlyphRangesChineseFull());
+    return true;
+}
+
 } // namespace
 
 void init_imgui_style_and_fonts(ImGuiIO & io, float dpi_scale)
@@ -165,31 +240,7 @@ void init_imgui_style_and_fonts(ImGuiIO & io, float dpi_scale)
 #if defined(_WIN32)
     style.ScaleAllSizes(scale);
 #endif
-    bool loaded = false;
-#if defined(_WIN32)
-    const char * mono_path = "C:/Windows/Fonts/consola.ttf";
-    const char * cjk_path = "C:/Windows/Fonts/msyh.ttc";
-#elif defined(__APPLE__)
-    const char * mono_path = "/System/Library/Fonts/Menlo.ttc";
-    const char * cjk_path = "/System/Library/Fonts/PingFang.ttc";
-#elif defined(__linux__)
-    const char * mono_path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
-    const char * cjk_path = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
-#else
-    const char * mono_path = nullptr;
-    const char * cjk_path = nullptr;
-#endif
-    if (mono_path and std::filesystem::exists(mono_path)) {
-        if (io.Fonts->AddFontFromFileTTF(mono_path, font_px) != nullptr) {
-            loaded = true;
-            if (cjk_path and std::filesystem::exists(cjk_path)) {
-                ImFontConfig merge_cfg {};
-                merge_cfg.MergeMode = true;
-                io.Fonts->AddFontFromFileTTF(cjk_path, font_px, &merge_cfg, io.Fonts->GetGlyphRangesChineseFull());
-            }
-        }
-    }
-    if (not loaded) { io.Fonts->AddFontDefault(); }
+    if (not load_terminal_fonts(io, font_px)) { io.Fonts->AddFontDefault(); }
 #if defined(_WIN32)
     io.FontGlobalScale = 1.0f;
 #else

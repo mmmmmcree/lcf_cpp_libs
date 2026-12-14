@@ -1,10 +1,12 @@
 #include "commands/app_commands.h"
 #include "pty/pty_runner.h"
+#include "terminal/terminal_session.h"
 #include "ui/ui_backend.h"
 
 #include <cli/cli.h>
 #include <console/Console.h>
 #include <log/log.h>
+#include <vterm/VirtualTerminal.h>
 #include <window/Display.h>
 
 #include <algorithm>
@@ -15,6 +17,7 @@
 #include <format>
 #include <iostream>
 #include <memory>
+#include <memory_resource>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -29,6 +32,7 @@ namespace cli = lcf::cli;
 namespace con = lcf::console;
 namespace log = lcf::log;
 namespace pty = lcf::pty;
+namespace vt = lcf::vterm;
 namespace win = lcf::win;
 
 namespace {
@@ -38,6 +42,7 @@ struct LaunchConfig
     std::string m_title = "lcf::console_app (~ Console / F11 Fullscreen)";
     std::optional<std::uint32_t> m_width {};
     std::optional<std::uint32_t> m_height {};
+    std::optional<std::string> m_terminal_cmd {};
     bool m_smoke_mode = false;
 };
 
@@ -61,6 +66,7 @@ struct WakeSignal
 
 static_assert(con::wakeable_c<WakeSignal>);
 static_assert(pty::wakeable_c<win::Display>);
+static_assert(vt::wakeable_c<win::Display>);
 
 bool read_buffer_contains(const con::ReadBuffer & buffer, std::string_view needle)
 {
@@ -141,6 +147,9 @@ public:
         if (not m_pty_runner.init(m_console, m_display)) {
             return false;
         }
+        if (not m_terminal_session.init(m_display)) {
+            return false;
+        }
 
         CommandCallbacks callbacks {
             .m_request_quit = [this] {
@@ -158,7 +167,11 @@ public:
             .m_detach_pty = [this] { m_pty_runner.detach(); },
             .m_send_pty_eof = [this] { (void)m_pty_runner.sendEof(); },
             .m_send_pty_line = [this](std::string_view line) { (void)m_pty_runner.writeLine(line); },
-            .m_set_cwd = [this](std::string_view path) { return m_pty_runner.setWorkingDirectory(path); },
+            .m_set_cwd = [this](std::string_view path) {
+                auto result = m_pty_runner.setWorkingDirectory(path);
+                if (result) { m_terminal_session.setWorkingDirectory(*result); }
+                return result;
+            },
             .m_get_cwd = [this] { return m_pty_runner.getWorkingDirectory(); },
         };
         m_commands.init(m_console, std::move(callbacks));
@@ -189,6 +202,10 @@ public:
         if (not m_main.isValid()) {
             log::error("Failed to initialize main window or UI surface.");
             return false;
+        }
+        if (not m_config.m_smoke_mode and m_config.m_terminal_cmd.has_value()) {
+            m_terminal_session.startShellCommand(*m_config.m_terminal_cmd);
+            m_main.m_surface->selectTerminalTab(true);
         }
         return true;
     }
@@ -227,18 +244,19 @@ public:
 
             bool want_toggle_detach = false;
             const auto main_actions = m_main.m_surface->renderMainWindow(
-                m_main.m_window.getStateSnapshot(), dt, m_console, pty_status,
+                m_main.m_window.getStateSnapshot(), dt, m_console, pty_status, m_terminal_session,
                 m_detached.isValid(), m_show_overlay_console);
             this->handleMainActions(main_actions, want_toggle_detach);
 
             if (m_detached.isValid()) {
                 const auto detached_actions = m_detached.m_surface->renderDetachedConsole(
-                    m_detached.m_window.getStateSnapshot(), dt, m_console, pty_status);
+                    m_detached.m_window.getStateSnapshot(), dt, m_console, pty_status, m_terminal_session);
                 this->handleDetachedActions(detached_actions, want_toggle_detach);
             }
             if (want_toggle_detach) { this->toggleDetachedConsole(); }
         }
 
+        m_terminal_session.shutdown();
         m_pty_runner.shutdown();
         m_detached.destroy();
         m_main.destroy();
@@ -275,20 +293,39 @@ private:
         (void)m_console.readLines(lines);
         const bool pty_output_ok = read_buffer_contains(lines, "CONSOLE_APP_PTY_SMOKE_OK");
 
+        m_terminal_session.startShellCommand("echo CONSOLE_APP_VTERM_SMOKE_OK", "smoke");
+        const bool vterm_finished = m_terminal_session.waitForIdle(std::chrono::seconds(5));
+        const TerminalViewStatus vterm_status = m_terminal_session.getStatus();
+        vt::ScreenBuffer vterm_screen;
+        (void)vterm_screen.reserve(m_terminal_session.getScreenBufferCapacity());
+        (void)m_terminal_session.readScreen(vterm_screen);
+        std::pmr::string vterm_text;
+        if (vterm_screen.getRows() > 0u and vterm_screen.getCols() > 0u) {
+            (void)vterm_screen.extractText(
+                {0u, 0u},
+                {static_cast<std::uint16_t>(vterm_screen.getRows() - 1u), static_cast<std::uint16_t>(vterm_screen.getCols() - 1u)},
+                vterm_text);
+        }
+        const bool vterm_output_ok = vterm_text.find("CONSOLE_APP_VTERM_SMOKE_OK") != std::pmr::string::npos;
+        const bool vterm_exit_ok = vterm_status.m_last_exit.has_value() and vterm_status.m_last_exit->getCode() == 0;
+
+        m_terminal_session.shutdown();
         m_pty_runner.shutdown();
         m_main.destroy();
         m_console.detachStandardStreams();
 
         const bool all_ok = comp_ok and bang_comp_ok and cmd_ok and pty_cmd_ok and
-            pty_finished and pty_exit.has_value() and pty_exit->getCode() == 0 and pty_output_ok;
+            pty_finished and pty_exit.has_value() and pty_exit->getCode() == 0 and pty_output_ok and
+            vterm_finished and vterm_exit_ok and vterm_output_ok;
         if (not all_ok) {
             std::cerr << std::format(
-                "Smoke verification failed (comp={}, bang={}, cmd={}, pty_cmd={}, finished={}, exit={}, output={}).\n",
+                "Smoke verification failed (comp={}, bang={}, cmd={}, pty_cmd={}, finished={}, exit={}, output={}, vterm_fin={}, vterm_exit={}, vterm_out={}).\n",
                 comp_ok, bang_comp_ok, cmd_ok, pty_cmd_ok, pty_finished,
-                pty_exit.has_value() ? pty_exit->getCode() : -1, pty_output_ok);
+                pty_exit.has_value() ? pty_exit->getCode() : -1, pty_output_ok,
+                vterm_finished, vterm_status.m_last_exit.has_value() ? vterm_status.m_last_exit->getCode() : -1, vterm_output_ok);
             return 1;
         }
-        std::cout << "console_app smoke test succeeded (including lcf::pty end-to-end check).\n";
+        std::cout << "console_app smoke test succeeded (including lcf::pty and lcf::vterm end-to-end checks).\n";
         return 0;
     }
 
@@ -307,6 +344,13 @@ private:
         if (actions.m_stop_pty) { (void)m_pty_runner.sendInterrupt(); }
         if (actions.m_kill_pty) { m_pty_runner.detach(); }
         if (actions.m_pty_resize.has_value()) { m_pty_runner.resize(*actions.m_pty_resize); }
+        if (actions.m_open_terminal_shell or actions.m_open_terminal_agy) {
+            m_show_overlay_console = true;
+            if (actions.m_open_terminal_agy) { m_terminal_session.startAgy(); }
+            else { m_terminal_session.startDefaultShell(); }
+            UiSurface * target = m_detached.isValid() ? m_detached.m_surface.get() : m_main.m_surface.get();
+            if (target) { target->selectTerminalTab(true); }
+        }
         want_toggle_detach |= actions.m_request_toggle_detach;
     }
 
@@ -401,6 +445,7 @@ private:
     WakeSignal m_input_wake {};
     con::Console m_console {};
     PtyRunner m_pty_runner {};
+    TerminalSession m_terminal_session {};
     AppCommands m_commands {};
     WindowHost m_main {};
     WindowHost m_detached {};
@@ -422,12 +467,13 @@ int main(int argc, char ** argv)
     cli::CommandRegistry launch_registry {
         cli::RegistryOptions {}
             .setName("lcf_example_console_app")
-            .setDescription("Cross-library developer console app (lcf::console + lcf::cli + lcf::log + lcf::pty + lcf::win).")};
+            .setDescription("Cross-library developer console app (lcf::console + lcf::cli + lcf::log + lcf::pty + lcf::vterm + lcf::win).")};
     cli::Command launch_root = launch_registry.root();
     launch_root.addFlag("--smoke", config.m_smoke_mode, "Run headless initialization smoke check and exit");
     launch_root.addOption("--title", config.m_title, "Main window title");
     launch_root.addOption("--width", config.m_width, "Initial logical window width");
     launch_root.addOption("--height", config.m_height, "Initial logical window height");
+    launch_root.addOption("--terminal-cmd", config.m_terminal_cmd, "Open Terminal tab and run a shell command on startup");
 
     const auto parsed = cli::utils::parse_argv(launch_registry, argc, argv);
     if (not parsed) {

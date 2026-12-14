@@ -2,6 +2,7 @@
 
 #include "ui/imgui/imgui_console_view.h"
 #include "ui/imgui/imgui_lcf_win.h"
+#include "ui/imgui/imgui_terminal_view.h"
 #include "ui/imgui/renderer.h"
 
 #include <imgui.h>
@@ -49,6 +50,13 @@ void draw_pty_quick_tasks(const PtyViewStatus & pty_status, MainHostActions & ac
 #endif
     ImGui::SameLine();
     if (ImGui::Button("Attach Python")) { actions.m_attach_python = true; }
+
+    ImGui::Separator();
+    ImGui::TextUnformatted("Interactive Terminal (lcf::vterm + lcf::pty):");
+    ImGui::SameLine();
+    if (ImGui::Button("Open Shell")) { actions.m_open_terminal_shell = true; }
+    ImGui::SameLine();
+    if (ImGui::Button("Launch agy")) { actions.m_open_terminal_agy = true; }
 }
 
 class ImGuiUiSurface final : public UiSurface
@@ -73,12 +81,19 @@ public:
     {
         if (not m_renderer) { return false; }
         ImGui::SetCurrentContext(m_renderer->getImGuiContext());
-        return ImGui::GetIO().WantTextInput;
+        return ImGui::GetIO().WantTextInput or m_terminal_view.wantsKeyboard();
+    }
+
+    void selectTerminalTab(bool focus_canvas) noexcept override
+    {
+        m_select_terminal_tab = true;
+        if (focus_canvas) { m_terminal_view.requestFocus(); }
     }
 
     MainHostActions renderMainWindow(
         const lcf::win::WindowStateSnapshot & snap, float dt,
         lcf::console::Console & console, const PtyViewStatus & pty_status,
+        TerminalSession & terminal_session,
         bool has_detached_window, bool show_overlay) override
     {
         MainHostActions actions {};
@@ -105,28 +120,29 @@ public:
             const float scale = std::max(1.0f, snap.getScale().getX());
             const ImVec2 disp_sz = ImGui::GetIO().DisplaySize;
             const float pad = 16.0f;
-            const float top_y = std::min(disp_sz.y * 0.30f, 185.0f * scale);
+            const float top_y = std::min(disp_sz.y * 0.34f, 220.0f * scale);
             ImGui::SetNextWindowPos(ImVec2(pad, top_y), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowSize(
                 ImVec2(std::max(360.0f, disp_sz.x - pad * 2.0f), std::max(240.0f, disp_sz.y - top_y - pad)),
                 ImGuiCond_FirstUseEver);
-            if (ImGui::Begin("Console (In-Window)")) {
-                const auto view_actions = m_console_view.draw(console, pty_status, false);
-                actions.m_request_toggle_detach |= view_actions.m_request_toggle_detach;
-                actions.m_request_close_overlay |= view_actions.m_request_close_overlay;
-                actions.m_stop_pty |= view_actions.m_stop_pty;
-                actions.m_kill_pty |= view_actions.m_kill_pty;
-                if (view_actions.m_pty_resize.has_value()) { actions.m_pty_resize = view_actions.m_pty_resize; }
+            if (ImGui::Begin("Console / Terminal (In-Window)")) {
+                this->drawTabbedPanel(console, pty_status, terminal_session, false, actions);
+            } else {
+                m_terminal_view.clearFocus(terminal_session);
             }
             ImGui::End();
+        } else {
+            m_terminal_view.clearFocus(terminal_session);
         }
+        this->syncKeyboardNavFlag();
         m_renderer->endFrame();
         return actions;
     }
 
     DetachedConsoleActions renderDetachedConsole(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console, const PtyViewStatus & pty_status) override
+        lcf::console::Console & console, const PtyViewStatus & pty_status,
+        TerminalSession & terminal_session) override
     {
         DetachedConsoleActions actions {};
         if (not this->beginSurfaceFrame(snap, dt, {0.07f, 0.08f, 0.10f})) { return actions; }
@@ -136,17 +152,61 @@ public:
         constexpr ImGuiWindowFlags k_fill =
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
         if (ImGui::Begin("##detached_console", nullptr, k_fill)) {
-            const auto view_actions = m_console_view.draw(console, pty_status, true);
-            actions.m_request_toggle_detach = view_actions.m_request_toggle_detach;
-            actions.m_stop_pty = view_actions.m_stop_pty;
-            actions.m_kill_pty = view_actions.m_kill_pty;
-            actions.m_pty_resize = view_actions.m_pty_resize;
+            MainHostActions tab_actions {};
+            this->drawTabbedPanel(console, pty_status, terminal_session, true, tab_actions);
+            actions.m_request_toggle_detach = tab_actions.m_request_toggle_detach;
+            actions.m_stop_pty = tab_actions.m_stop_pty;
+            actions.m_kill_pty = tab_actions.m_kill_pty;
+            actions.m_pty_resize = tab_actions.m_pty_resize;
         }
         ImGui::End();
+        this->syncKeyboardNavFlag();
         m_renderer->endFrame();
         return actions;
     }
 private:
+    void drawTabbedPanel(
+        lcf::console::Console & console, const PtyViewStatus & pty_status,
+        TerminalSession & terminal_session, bool is_detached, MainHostActions & actions)
+    {
+        if (not ImGui::BeginTabBar("##console_tabs")) { return; }
+
+        if (ImGui::BeginTabItem("App Console")) {
+            m_terminal_view.clearFocus(terminal_session);
+            const auto view_actions = m_console_view.draw(console, pty_status, is_detached);
+            actions.m_request_toggle_detach |= view_actions.m_request_toggle_detach;
+            actions.m_request_close_overlay |= view_actions.m_request_close_overlay;
+            actions.m_stop_pty |= view_actions.m_stop_pty;
+            actions.m_kill_pty |= view_actions.m_kill_pty;
+            if (view_actions.m_pty_resize.has_value()) { actions.m_pty_resize = view_actions.m_pty_resize; }
+            ImGui::EndTabItem();
+        }
+
+        const ImGuiTabItemFlags term_flags = m_select_terminal_tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        m_select_terminal_tab = false;
+        if (ImGui::BeginTabItem("Terminal", nullptr, term_flags)) {
+            if (not terminal_session.getStatus().m_started_once) {
+                terminal_session.startDefaultShell();
+                m_terminal_view.requestFocus();
+            }
+            const auto term_actions = m_terminal_view.draw(terminal_session, is_detached);
+            actions.m_request_toggle_detach |= term_actions.m_request_toggle_detach;
+            actions.m_request_close_overlay |= term_actions.m_request_close_overlay;
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+
+    void syncKeyboardNavFlag() const noexcept
+    {
+        ImGuiIO & io = ImGui::GetIO();
+        if (m_terminal_view.wantsKeyboard()) {
+            io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+        } else {
+            io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        }
+    }
+
     bool beginSurfaceFrame(const lcf::win::WindowStateSnapshot & snap, float dt, std::array<float, 3> rgb)
     {
         if (not m_renderer or snap.isMinimized() or snap.getPixelSize().isEmpty()) { return false; }
@@ -156,6 +216,8 @@ private:
 private:
     std::unique_ptr<ib::WindowRenderer> m_renderer {};
     ib::ImGuiConsoleView m_console_view {};
+    ib::ImGuiTerminalView m_terminal_view {};
+    bool m_select_terminal_tab = false;
 };
 
 class ImGuiUiBackend final : public UiBackend

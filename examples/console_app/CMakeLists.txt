@@ -13,8 +13,10 @@ set(console_app_sources
     commands/app_commands.cpp
     pty/pty_runner.cpp
     pty/vt_stream_adapter.cpp
+    terminal/terminal_session.cpp
     ui/imgui/imgui_console_view.cpp
     ui/imgui/imgui_lcf_win.cpp
+    ui/imgui/imgui_terminal_view.cpp
     ui/imgui/imgui_ui_backend.cpp
 )
 set(imgui_backend_defines)
@@ -60,6 +62,7 @@ target_link_libraries(${console_app_target} PRIVATE
     LCFCli::cli
     LCFLog::log
     LCFPty::pty
+    LCFVterm::vterm
     LCFWindow::window
     ${console_app_target}_imgui
 )

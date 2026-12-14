@@ -1,0 +1,343 @@
+#include "terminal/terminal_session.h"
+
+#include <log/log.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <utility>
+
+#if defined(_WIN32)
+    #include <windows.h>
+#endif
+
+namespace lcf::console_app {
+
+namespace fs = std::filesystem;
+namespace pty = lcf::pty;
+namespace vt = lcf::vterm;
+
+namespace {
+
+pty::SpawnOptions build_default_shell_options(std::string_view cwd, std::string & label_out)
+{
+    pty::SpawnOptions options;
+    if (not cwd.empty()) { options.setWorkingDirectory(cwd); }
+    options.setEnvironment("TERM", "xterm-256color");
+    options.setEnvironment("COLORTERM", "truecolor");
+#if defined(_WIN32)
+    if (SearchPathW(nullptr, L"pwsh.exe", nullptr, 0u, nullptr, nullptr) != 0u) {
+        label_out = "pwsh";
+        options.setProgram("pwsh.exe").addArg("-NoLogo");
+        return options;
+    }
+    if (SearchPathW(nullptr, L"powershell.exe", nullptr, 0u, nullptr, nullptr) != 0u) {
+        label_out = "powershell";
+        options.setProgram("powershell.exe").addArg("-NoLogo");
+        return options;
+    }
+    label_out = "cmd";
+    options.setProgram("cmd.exe").addArg("/d").addArg("/k");
+    return options;
+#else
+    const char * shell = std::getenv("SHELL");
+    const std::string_view prog = (shell and *shell != '\0') ? std::string_view {shell} : std::string_view {"/bin/bash"};
+    label_out = fs::path {prog}.filename().string();
+    options.setProgram(prog);
+    return options;
+#endif
+}
+
+} // namespace
+
+bool TerminalSession::init(vt::AnyWakeableRef ui_wake)
+{
+    m_ui_wake = ui_wake;
+
+    std::error_code fs_ec;
+    const fs::path current = fs::current_path(fs_ec);
+    m_working_directory = fs_ec ? std::string {"."} : current.string();
+
+    vt::VirtualTerminalOptions vt_opts;
+    vt_opts
+        .setSize(m_size)
+        .setMaxSize({320u, 160u})
+        .setWakeTarget(vt::WakeTargetKind::eScreen, ui_wake);
+    auto expected_vterm = vt::make_virtual_terminal(vt_opts);
+    if (not expected_vterm) {
+        log::error("make_virtual_terminal failed: {}", expected_vterm.error().message());
+        return false;
+    }
+    m_vterm = std::move(*expected_vterm);
+
+    pty::PseudoTerminalOptions pty_opts;
+    pty_opts.setInitialSize({m_size.getCols(), m_size.getRows()});
+    auto expected_pty = pty::make_pseudo_terminal(pty_opts);
+    if (not expected_pty) {
+        log::error("make_pseudo_terminal (terminal tab) failed: {}", expected_pty.error().message());
+        return false;
+    }
+    m_pty = std::move(*expected_pty);
+
+    m_vterm.setReplyCallback([this](std::string_view reply) {
+        if (m_running.load(std::memory_order_acquire)) { (void)m_pty.write(reply); }
+    });
+    m_pty.setOutputCallback([this](std::string_view chunk) { this->onPtyOutput(chunk); });
+    m_pty.setExitCallback([this](pty::ExitStatus status) { this->onPtyExit(status); });
+
+    m_stopping.store(false, std::memory_order_release);
+    m_io_thread = std::thread([this] { this->ioThreadMain(); });
+    return true;
+}
+
+void TerminalSession::shutdown()
+{
+    if (not m_io_thread.joinable()) { return; }
+    m_stopping.store(true, std::memory_order_release);
+    if (m_pty) { m_pty.requestStop(); }
+    m_io_thread.join();
+    m_pty = {};
+    m_vterm = {};
+    m_ui_wake.reset();
+}
+
+void TerminalSession::startDefaultShell()
+{
+    std::string label;
+    pty::SpawnOptions opts = build_default_shell_options(this->getWorkingDirectory(), label);
+    const vt::TerminalSize sz = this->getStatus().m_size;
+    opts.setSize({sz.getCols(), sz.getRows()});
+    this->postRequest(SpawnRequest {.m_options = std::move(opts), .m_label = std::move(label)});
+}
+
+void TerminalSession::startAgy()
+{
+    this->startShellCommand("agy", "agy");
+}
+
+void TerminalSession::startShellCommand(std::string_view command_line, std::string_view label)
+{
+    if (command_line.empty()) { return; }
+    pty::SpawnOptions opts = pty::make_shell_command_options(command_line, this->getWorkingDirectory());
+    const vt::TerminalSize sz = this->getStatus().m_size;
+    opts.setSize({sz.getCols(), sz.getRows()});
+    opts.setEnvironment("TERM", "xterm-256color");
+    opts.setEnvironment("COLORTERM", "truecolor");
+    this->postRequest(SpawnRequest {
+        .m_options = std::move(opts),
+        .m_label = label.empty() ? std::string {command_line} : std::string {label},
+    });
+}
+
+void TerminalSession::stop()
+{
+    this->postRequest(StopRequest {});
+}
+
+void TerminalSession::clearScreen()
+{
+    if (not m_vterm) { return; }
+    m_vterm.clearScrollback();
+    m_vterm.feed("\x1B[2J\x1B[H");
+}
+
+void TerminalSession::sendKey(vt::KeyEvent event)
+{
+    if (not this->isRunning() or not m_vterm) { return; }
+    const vt::EncodedInput encoded = m_vterm.encodeKey(event);
+    if (not encoded.empty()) { (void)m_pty.write(encoded.view()); }
+}
+
+void TerminalSession::sendText(std::string_view utf8_text)
+{
+    if (not this->isRunning() or utf8_text.empty()) { return; }
+    (void)m_pty.write(utf8_text);
+}
+
+void TerminalSession::sendPaste(std::string_view utf8_text)
+{
+    if (not this->isRunning() or not m_vterm or utf8_text.empty()) { return; }
+    std::scoped_lock lock {m_paste_mutex};
+    if (not m_vterm.encodePaste(utf8_text, m_paste_scratch) and not m_paste_scratch.empty()) {
+        (void)m_pty.write(m_paste_scratch);
+    }
+}
+
+void TerminalSession::sendMouse(vt::MouseEvent event)
+{
+    if (not this->isRunning() or not m_vterm) { return; }
+    const vt::EncodedInput encoded = m_vterm.encodeMouse(event);
+    if (not encoded.empty()) { (void)m_pty.write(encoded.view()); }
+}
+
+void TerminalSession::sendFocus(bool focused)
+{
+    if (not this->isRunning() or not m_vterm) { return; }
+    const vt::EncodedInput encoded = m_vterm.encodeFocus(focused);
+    if (not encoded.empty()) { (void)m_pty.write(encoded.view()); }
+}
+
+void TerminalSession::resize(vt::TerminalSize size)
+{
+    if (not size.isValid()) { return; }
+    {
+        std::scoped_lock lock {m_state_mutex};
+        if (m_size == size) { return; }
+        m_size = size;
+    }
+    if (m_vterm) { (void)m_vterm.resize(size); }
+    if (this->isRunning()) { (void)m_pty.resize({size.getCols(), size.getRows()}); }
+}
+
+void TerminalSession::setWorkingDirectory(std::string_view dir)
+{
+    std::scoped_lock lock {m_state_mutex};
+    m_working_directory.assign(dir);
+}
+
+std::string TerminalSession::getWorkingDirectory() const
+{
+    std::scoped_lock lock {m_state_mutex};
+    return m_working_directory;
+}
+
+TerminalViewStatus TerminalSession::getStatus() const
+{
+    std::scoped_lock lock {m_state_mutex};
+    return TerminalViewStatus {
+        .m_running = m_running.load(std::memory_order_acquire),
+        .m_started_once = m_started_once,
+        .m_label = m_label,
+        .m_size = m_size,
+        .m_last_exit = m_last_exit,
+    };
+}
+
+vt::ScreenBufferCapacity TerminalSession::getScreenBufferCapacity() const noexcept
+{
+    return m_vterm ? m_vterm.getScreenBufferCapacity() : vt::ScreenBufferCapacity {};
+}
+
+std::expected<bool, std::error_code> TerminalSession::readScreen(
+    vt::ScreenBuffer & target, std::size_t scroll_offset) const noexcept
+{
+    if (not m_vterm) { return false; }
+    return m_vterm.readScreen(target, scroll_offset);
+}
+
+bool TerminalSession::waitForIdle(std::chrono::milliseconds timeout)
+{
+    std::unique_lock lock {m_state_mutex};
+    return m_idle_cv.wait_for(lock, timeout, [this] {
+        std::scoped_lock req_lock {m_request_mutex};
+        return not m_running.load(std::memory_order_acquire) and not m_request_in_flight and
+            std::holds_alternative<std::monostate>(m_pending_request);
+    });
+}
+
+void TerminalSession::ioThreadMain()
+{
+    while (not m_stopping.load(std::memory_order_acquire)) {
+        this->processPendingRequest();
+        m_pty.drainReadyIo();
+        if (m_stopping.load(std::memory_order_acquire)) { break; }
+        if (m_pty.canWait()) { (void)m_pty.wait(); }
+    }
+    m_pty.close();
+}
+
+void TerminalSession::processPendingRequest()
+{
+    PendingRequest request {};
+    {
+        std::scoped_lock lock {m_request_mutex};
+        request = std::exchange(m_pending_request, std::monostate {});
+        m_request_in_flight = not std::holds_alternative<std::monostate>(request);
+    }
+    if (const auto * spawn_p = std::get_if<SpawnRequest>(&request)) {
+        this->executeSpawn(*spawn_p);
+    } else if (std::holds_alternative<StopRequest>(request)) {
+        this->executeStop();
+    }
+    if (not std::holds_alternative<std::monostate>(request)) {
+        {
+            std::scoped_lock state_lock {m_state_mutex};
+            std::scoped_lock req_lock {m_request_mutex};
+            m_request_in_flight = false;
+        }
+        m_idle_cv.notify_all();
+    }
+}
+
+void TerminalSession::executeSpawn(const SpawnRequest & request)
+{
+    if (m_running.load(std::memory_order_acquire)) { m_pty.close(); }
+    m_vterm.reset();
+    {
+        std::scoped_lock lock {m_state_mutex};
+        m_last_exit.reset();
+        m_started_once = true;
+    }
+
+    const std::error_code ec = m_pty.spawn(request.m_options);
+    if (ec) {
+        m_running.store(false, std::memory_order_release);
+        m_vterm.feed(std::format("\x1B[31m[terminal] failed to start '{}': {}\x1B[0m\r\n", request.m_label, ec.message()));
+        this->notifyUi();
+        return;
+    }
+
+    {
+        std::scoped_lock lock {m_state_mutex};
+        m_label = request.m_label;
+        m_running.store(true, std::memory_order_release);
+    }
+    this->notifyUi();
+}
+
+void TerminalSession::executeStop()
+{
+    if (not m_running.load(std::memory_order_acquire)) { return; }
+    m_pty.close();
+    m_running.store(false, std::memory_order_release);
+    m_vterm.feed("\r\n\x1B[90m[terminal session stopped]\x1B[0m\r\n");
+    this->notifyUi();
+}
+
+void TerminalSession::onPtyOutput(std::string_view raw_bytes)
+{
+    m_vterm.feed(raw_bytes);
+}
+
+void TerminalSession::onPtyExit(pty::ExitStatus status)
+{
+    {
+        std::scoped_lock lock {m_state_mutex};
+        m_last_exit = status;
+        m_running.store(false, std::memory_order_release);
+    }
+    m_vterm.flushSynchronizedOutput();
+    m_vterm.feed(std::format("\r\n\x1B[90m[process exited with code {}]\x1B[0m\r\n", status.getCode()));
+    m_idle_cv.notify_all();
+    this->notifyUi();
+}
+
+void TerminalSession::postRequest(PendingRequest request)
+{
+    if (std::holds_alternative<SpawnRequest>(request)) {
+        std::scoped_lock state_lock {m_state_mutex};
+        m_started_once = true;
+    }
+    {
+        std::scoped_lock lock {m_request_mutex};
+        m_pending_request = std::move(request);
+    }
+    m_pty.wake();
+}
+
+void TerminalSession::notifyUi() const noexcept
+{
+    m_ui_wake.wake();
+}
+
+} // namespace lcf::console_app

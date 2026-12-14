@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pty/pty_runner.h"
+#include "terminal/terminal_session.h"
 
 #include <console/Console.h>
 #include <pty/declarations/structs.h>
@@ -23,6 +24,8 @@ struct MainHostActions
     bool m_stop_pty = false;
     bool m_kill_pty = false;
     bool m_attach_python = false;
+    bool m_open_terminal_shell = false;
+    bool m_open_terminal_agy = false;
     std::optional<std::string> m_run_shell_command {};
     std::optional<lcf::pty::TerminalSize> m_pty_resize {};
 };
@@ -42,13 +45,16 @@ public:
     virtual void resize(lcf::win::PixelSize pixel_size) = 0;
     virtual void feedEvent(const lcf::win::Event & ev, float dpi_scale) = 0;
     virtual bool wantsTextInput() const noexcept = 0;
+    virtual void selectTerminalTab(bool focus_canvas = true) noexcept = 0;
     virtual MainHostActions renderMainWindow(
         const lcf::win::WindowStateSnapshot & snap, float dt,
         lcf::console::Console & console, const PtyViewStatus & pty_status,
+        TerminalSession & terminal_session,
         bool has_detached_window, bool show_overlay) = 0;
     virtual DetachedConsoleActions renderDetachedConsole(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console, const PtyViewStatus & pty_status) = 0;
+        lcf::console::Console & console, const PtyViewStatus & pty_status,
+        TerminalSession & terminal_session) = 0;
 };
 
 class UiBackend
