@@ -22,3 +22,7 @@
 	path = pty
 	url = https://github.com/mmmmmcree/pty.git
 	branch = main
+[submodule "vterm"]
+	path = vterm
+	url = https://github.com/mmmmmcree/vterm.git
+	branch = main
