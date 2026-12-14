@@ -393,16 +393,30 @@ pty::TerminalSize draw_output_region(
     return measured;
 }
 
+float compute_description_column_x(
+    std::span<const con::CompletionCandidate> visible_candidates, float start_x) noexcept
+{
+    float max_label_width = ImGui::GetFontSize() * 10.0f;
+    for (const con::CompletionCandidate & cand : visible_candidates) {
+        const std::string_view label = cand.getLabel();
+        const float width = ImGui::CalcTextSize(label.data(), label.data() + label.size()).x;
+        max_label_width = std::max(max_label_width, width);
+    }
+    return start_x + max_label_width + ImGui::GetFontSize() * 1.5f;
+}
+
 void draw_completion_bar(
     const con::CompletionResult & completion, std::size_t & selected_candidate,
     std::optional<std::size_t> & pending_candidate_apply, bool & focus_input_next)
 {
     const auto candidates = completion.getCandidates();
     const std::size_t visible_count = std::min(candidates.size(), k_max_visible_candidates);
+    const auto visible_candidates = candidates.first(visible_count);
     selected_candidate = std::min(selected_candidate, candidates.size() - 1u);
+    const float desc_column_x = compute_description_column_x(visible_candidates, ImGui::GetCursorPosX());
 
     for (std::size_t i = 0u; i < visible_count; ++i) {
-        const con::CompletionCandidate & cand = candidates[i];
+        const con::CompletionCandidate & cand = visible_candidates[i];
         const bool is_selected = (i == selected_candidate);
         ImGui::PushID(static_cast<int>(i));
         ImGui::PushStyleColor(ImGuiCol_Text, is_selected ? k_candidate_selected_color : k_candidate_label_color);
@@ -414,7 +428,7 @@ void draw_completion_bar(
         }
         ImGui::PopStyleColor();
         if (const std::string_view desc = cand.getDescription(); not desc.empty()) {
-            ImGui::SameLine(140.0f);
+            ImGui::SameLine(desc_column_x);
             ImGui::PushStyleColor(ImGuiCol_Text, k_hint_text_color);
             ImGui::TextUnformatted(desc.data(), desc.data() + desc.size());
             ImGui::PopStyleColor();
