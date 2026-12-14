@@ -18,3 +18,7 @@
 	path = cli
 	url = https://github.com/mmmmmcree/cli.git
 	branch = main
+[submodule "pty"]
+	path = pty
+	url = https://github.com/mmmmmcree/pty.git
+	branch = main
