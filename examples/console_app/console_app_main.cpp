@@ -1,4 +1,5 @@
 #include "commands/app_commands.h"
+#include "pty/pty_runner.h"
 #include "ui/ui_backend.h"
 
 #include <cli/cli.h>
@@ -20,12 +21,14 @@
 #include <thread>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace lcf::console_app {
 
 namespace cli = lcf::cli;
 namespace con = lcf::console;
 namespace log = lcf::log;
+namespace pty = lcf::pty;
 namespace win = lcf::win;
 
 namespace {
@@ -57,6 +60,17 @@ struct WakeSignal
 };
 
 static_assert(con::wakeable_c<WakeSignal>);
+static_assert(pty::wakeable_c<win::Display>);
+
+bool read_buffer_contains(const con::ReadBuffer & buffer, std::string_view needle)
+{
+    for (const con::StyledLine & line : buffer) {
+        std::string text;
+        for (const con::TextSegment & segment : line.getSegments()) { text.append(segment.getText()); }
+        if (text.find(needle) != std::string::npos) { return true; }
+    }
+    return false;
+}
 
 struct WindowHost
 {
@@ -124,6 +138,10 @@ public:
         }
         m_console = std::move(*expected_console);
 
+        if (not m_pty_runner.init(m_console, m_display)) {
+            return false;
+        }
+
         CommandCallbacks callbacks {
             .m_request_quit = [this] {
                 m_running.store(false, std::memory_order_release);
@@ -132,6 +150,16 @@ public:
             .m_run_progress = [this](int steps, int delay_ms) {
                 this->runProgressDemo(steps, delay_ms);
             },
+            .m_is_pty_running = [this] { return m_pty_runner.isRunning(); },
+            .m_run_shell = [this](std::string_view cmd) { m_pty_runner.runShellCommand(cmd); },
+            .m_attach_process = [this](std::string_view program, std::span<const std::string> args, std::string_view label) {
+                m_pty_runner.attachProcess(program, args, label);
+            },
+            .m_detach_pty = [this] { m_pty_runner.detach(); },
+            .m_send_pty_eof = [this] { (void)m_pty_runner.sendEof(); },
+            .m_send_pty_line = [this](std::string_view line) { (void)m_pty_runner.writeLine(line); },
+            .m_set_cwd = [this](std::string_view path) { return m_pty_runner.setWorkingDirectory(path); },
+            .m_get_cwd = [this] { return m_pty_runner.getWorkingDirectory(); },
         };
         m_commands.init(m_console, std::move(callbacks));
 
@@ -139,6 +167,10 @@ public:
             return m_commands.completeInput(m_console, ctx);
         });
         m_console.setInterruptCallback([this] {
+            if (m_pty_runner.isRunning()) {
+                (void)m_pty_runner.sendInterrupt();
+                return;
+            }
             m_interrupted.store(true, std::memory_order_release);
         });
 
@@ -147,7 +179,7 @@ public:
         if (m_config.m_width and m_config.m_height) {
             win_opts.setLogicalSize({*m_config.m_width, *m_config.m_height});
         } else {
-            win_opts.setSizeRatio(0.6f, 0.6f);
+            win_opts.setSizeRatio(0.65f, 0.65f);
         }
         if (m_config.m_smoke_mode) {
             win_opts.addFlags(win::WindowFlags::eHidden);
@@ -174,7 +206,7 @@ public:
         });
 
         std::thread cli_thread([this] {
-            log::info("lcf::console_app ready. Type '/help' for commands.");
+            log::info("lcf::console_app ready. Type '/help', '!git status', or '/attach python -i'.");
             while (m_running.load(std::memory_order_acquire)) {
                 while (auto line = m_console.tryPopSubmittedLine()) {
                     if (not m_commands.executeLine(*line)) { return; }
@@ -191,19 +223,23 @@ public:
 
             const auto now = std::chrono::steady_clock::now();
             const float dt = std::chrono::duration<float>(now - std::exchange(last_frame, now)).count();
+            const PtyViewStatus pty_status = m_pty_runner.getStatus();
 
             bool want_toggle_detach = false;
             const auto main_actions = m_main.m_surface->renderMainWindow(
-                m_main.m_window.getStateSnapshot(), dt, m_console, m_detached.isValid(), m_show_overlay_console);
+                m_main.m_window.getStateSnapshot(), dt, m_console, pty_status,
+                m_detached.isValid(), m_show_overlay_console);
             this->handleMainActions(main_actions, want_toggle_detach);
 
             if (m_detached.isValid()) {
-                want_toggle_detach |= m_detached.m_surface->renderDetachedConsole(
-                    m_detached.m_window.getStateSnapshot(), dt, m_console);
+                const auto detached_actions = m_detached.m_surface->renderDetachedConsole(
+                    m_detached.m_window.getStateSnapshot(), dt, m_console, pty_status);
+                this->handleDetachedActions(detached_actions, want_toggle_detach);
             }
             if (want_toggle_detach) { this->toggleDetachedConsole(); }
         }
 
+        m_pty_runner.shutdown();
         m_detached.destroy();
         m_main.destroy();
         m_running.store(false, std::memory_order_release);
@@ -223,16 +259,36 @@ private:
         const bool comp_ok = not comp.getCandidates().empty()
             and comp.getCandidates().front().getLabel() == "/log";
 
-        const bool cmd_ok = m_commands.executeLine("/log info Smoke check via lcf::cli");
-        m_console.drainReadyIo();
+        m_console.setInputText("!gi");
+        const auto bang_comp = m_console.queryCompletions();
+        const bool bang_comp_ok = not bang_comp.getCandidates().empty()
+            and bang_comp.getCandidates().front().getLabel().starts_with("!git");
 
+        const bool cmd_ok = m_commands.executeLine("/log info Smoke check via lcf::cli");
+        const bool pty_cmd_ok = m_commands.executeLine("!echo CONSOLE_APP_PTY_SMOKE_OK");
+        const bool pty_finished = m_pty_runner.waitForIdle(std::chrono::seconds(5));
+        const auto pty_exit = m_pty_runner.getLastExitStatus();
+
+        m_console.drainReadyIo();
+        con::ReadBuffer lines;
+        (void)lines.reserve(m_console.getReadBufferCapacity());
+        (void)m_console.readLines(lines);
+        const bool pty_output_ok = read_buffer_contains(lines, "CONSOLE_APP_PTY_SMOKE_OK");
+
+        m_pty_runner.shutdown();
         m_main.destroy();
         m_console.detachStandardStreams();
-        if (not comp_ok or not cmd_ok) {
-            std::cerr << "Smoke verification failed.\n";
+
+        const bool all_ok = comp_ok and bang_comp_ok and cmd_ok and pty_cmd_ok and
+            pty_finished and pty_exit.has_value() and pty_exit->getCode() == 0 and pty_output_ok;
+        if (not all_ok) {
+            std::cerr << std::format(
+                "Smoke verification failed (comp={}, bang={}, cmd={}, pty_cmd={}, finished={}, exit={}, output={}).\n",
+                comp_ok, bang_comp_ok, cmd_ok, pty_cmd_ok, pty_finished,
+                pty_exit.has_value() ? pty_exit->getCode() : -1, pty_output_ok);
             return 1;
         }
-        std::cout << "console_app smoke test succeeded.\n";
+        std::cout << "console_app smoke test succeeded (including lcf::pty end-to-end check).\n";
         return 0;
     }
 
@@ -243,13 +299,29 @@ private:
         if (actions.m_log_error) { log::error("Sample error via lcf::log"); }
         if (actions.m_log_rainbow) { log::info<log::rainbow>("Logger TrueColor gradient via lcf::log."); }
         if (actions.m_request_close_overlay) { m_show_overlay_console = false; }
+        if (actions.m_run_shell_command.has_value()) { m_pty_runner.runShellCommand(*actions.m_run_shell_command); }
+        if (actions.m_attach_python) {
+            const std::array<std::string, 1> args {{"-i"}};
+            m_pty_runner.attachProcess("python", args, "python -i");
+        }
+        if (actions.m_stop_pty) { (void)m_pty_runner.sendInterrupt(); }
+        if (actions.m_kill_pty) { m_pty_runner.detach(); }
+        if (actions.m_pty_resize.has_value()) { m_pty_runner.resize(*actions.m_pty_resize); }
+        want_toggle_detach |= actions.m_request_toggle_detach;
+    }
+
+    void handleDetachedActions(const DetachedConsoleActions & actions, bool & want_toggle_detach)
+    {
+        if (actions.m_stop_pty) { (void)m_pty_runner.sendInterrupt(); }
+        if (actions.m_kill_pty) { m_pty_runner.detach(); }
+        if (actions.m_pty_resize.has_value()) { m_pty_runner.resize(*actions.m_pty_resize); }
         want_toggle_detach |= actions.m_request_toggle_detach;
     }
 
     void runProgressDemo(int steps, int delay_ms)
     {
         m_interrupted.store(false, std::memory_order_release);
-        m_console.setInputPrompt("busy> ");
+        (void)m_console.setInputPrompt("busy> ");
         bool cancelled = false;
         for (int i = 0; i <= steps; ++i) {
             if (m_interrupted.load(std::memory_order_acquire) or not m_running.load(std::memory_order_acquire)) {
@@ -262,7 +334,7 @@ private:
             if (delay_ms > 0) { std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms)); }
         }
         std::cout << '\n' << std::flush;
-        m_console.setInputPrompt("> ");
+        (void)m_console.setInputPrompt("> ");
         if (cancelled) { log::warn("Progress interrupted."); }
         else { log::info("Progress complete."); }
     }
@@ -328,6 +400,7 @@ private:
     win::Display m_display {};
     WakeSignal m_input_wake {};
     con::Console m_console {};
+    PtyRunner m_pty_runner {};
     AppCommands m_commands {};
     WindowHost m_main {};
     WindowHost m_detached {};
@@ -349,7 +422,7 @@ int main(int argc, char ** argv)
     cli::CommandRegistry launch_registry {
         cli::RegistryOptions {}
             .setName("lcf_example_console_app")
-            .setDescription("Cross-library developer console app (lcf::console + lcf::cli + lcf::log + lcf::win).")};
+            .setDescription("Cross-library developer console app (lcf::console + lcf::cli + lcf::log + lcf::pty + lcf::win).")};
     cli::Command launch_root = launch_registry.root();
     launch_root.addFlag("--smoke", config.m_smoke_mode, "Run headless initialization smoke check and exit");
     launch_root.addOption("--title", config.m_title, "Main window title");

@@ -8,13 +8,48 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <memory>
+#include <string>
 
 namespace lcf::console_app {
 
 namespace {
 
 namespace ib = imgui_backend;
+
+void draw_pty_quick_tasks(const PtyViewStatus & pty_status, MainHostActions & actions)
+{
+    ImGui::Separator();
+    const std::string cwd_line = std::format(
+        "PTY ({}x{})  |  CWD: {}",
+        pty_status.m_size.getCols(), pty_status.m_size.getRows(), pty_status.m_working_directory);
+    ImGui::TextUnformatted(cwd_line.c_str());
+
+    if (pty_status.m_running) {
+        const std::string active = std::format("Running: {} ({:.1f}s)", pty_status.m_label, pty_status.m_elapsed_seconds);
+        ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", active.c_str());
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
+        if (ImGui::Button("Stop (Ctrl+C)")) { actions.m_stop_pty = true; }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (ImGui::Button("Kill / Detach")) { actions.m_kill_pty = true; }
+        return;
+    }
+
+    if (ImGui::Button("Git Status")) { actions.m_run_shell_command = "git status"; }
+    ImGui::SameLine();
+    if (ImGui::Button("Git Log")) { actions.m_run_shell_command = "git log -n 8 --oneline --graph --color=always"; }
+    ImGui::SameLine();
+#if defined(_WIN32)
+    if (ImGui::Button("Ping (Ctrl+C)")) { actions.m_run_shell_command = "ping -n 6 127.0.0.1"; }
+#else
+    if (ImGui::Button("Ping (Ctrl+C)")) { actions.m_run_shell_command = "ping -c 6 127.0.0.1"; }
+#endif
+    ImGui::SameLine();
+    if (ImGui::Button("Attach Python")) { actions.m_attach_python = true; }
+}
 
 class ImGuiUiSurface final : public UiSurface
 {
@@ -43,7 +78,8 @@ public:
 
     MainHostActions renderMainWindow(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console, bool has_detached_window, bool show_overlay) override
+        lcf::console::Console & console, const PtyViewStatus & pty_status,
+        bool has_detached_window, bool show_overlay) override
     {
         MainHostActions actions {};
         if (not this->beginSurfaceFrame(snap, dt, {0.08f, 0.11f, 0.16f})) { return actions; }
@@ -62,21 +98,25 @@ public:
         if (ImGui::Button(has_detached_window ? "Dock Console" : "Pop Out Console")) {
             actions.m_request_toggle_detach = true;
         }
+        draw_pty_quick_tasks(pty_status, actions);
         ImGui::End();
 
         if (not has_detached_window and show_overlay) {
             const float scale = std::max(1.0f, snap.getScale().getX());
             const ImVec2 disp_sz = ImGui::GetIO().DisplaySize;
             const float pad = 16.0f;
-            const float top_y = std::min(disp_sz.y * 0.25f, 130.0f * scale);
+            const float top_y = std::min(disp_sz.y * 0.30f, 185.0f * scale);
             ImGui::SetNextWindowPos(ImVec2(pad, top_y), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowSize(
-                ImVec2(std::max(320.0f, disp_sz.x - pad * 2.0f), std::max(240.0f, disp_sz.y - top_y - pad)),
+                ImVec2(std::max(360.0f, disp_sz.x - pad * 2.0f), std::max(240.0f, disp_sz.y - top_y - pad)),
                 ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Console (In-Window)")) {
-                const auto view_actions = m_console_view.draw(console, false);
+                const auto view_actions = m_console_view.draw(console, pty_status, false);
                 actions.m_request_toggle_detach |= view_actions.m_request_toggle_detach;
                 actions.m_request_close_overlay |= view_actions.m_request_close_overlay;
+                actions.m_stop_pty |= view_actions.m_stop_pty;
+                actions.m_kill_pty |= view_actions.m_kill_pty;
+                if (view_actions.m_pty_resize.has_value()) { actions.m_pty_resize = view_actions.m_pty_resize; }
             }
             ImGui::End();
         }
@@ -84,23 +124,27 @@ public:
         return actions;
     }
 
-    bool renderDetachedConsole(
+    DetachedConsoleActions renderDetachedConsole(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console) override
+        lcf::console::Console & console, const PtyViewStatus & pty_status) override
     {
-        if (not this->beginSurfaceFrame(snap, dt, {0.07f, 0.08f, 0.10f})) { return false; }
+        DetachedConsoleActions actions {};
+        if (not this->beginSurfaceFrame(snap, dt, {0.07f, 0.08f, 0.10f})) { return actions; }
 
         ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
         ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
         constexpr ImGuiWindowFlags k_fill =
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
-        bool want_toggle_detach = false;
         if (ImGui::Begin("##detached_console", nullptr, k_fill)) {
-            want_toggle_detach = m_console_view.draw(console, true).m_request_toggle_detach;
+            const auto view_actions = m_console_view.draw(console, pty_status, true);
+            actions.m_request_toggle_detach = view_actions.m_request_toggle_detach;
+            actions.m_stop_pty = view_actions.m_stop_pty;
+            actions.m_kill_pty = view_actions.m_kill_pty;
+            actions.m_pty_resize = view_actions.m_pty_resize;
         }
         ImGui::End();
         m_renderer->endFrame();
-        return want_toggle_detach;
+        return actions;
     }
 private:
     bool beginSurfaceFrame(const lcf::win::WindowStateSnapshot & snap, float dt, std::array<float, 3> rgb)

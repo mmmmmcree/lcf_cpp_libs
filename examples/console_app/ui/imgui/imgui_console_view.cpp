@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <format>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -13,6 +15,7 @@
 #include <utility>
 
 namespace con = lcf::console;
+namespace pty = lcf::pty;
 namespace stdr = std::ranges;
 
 namespace lcf::console_app::imgui_backend {
@@ -44,16 +47,16 @@ struct InputCallbackState
 };
 
 void draw_toolbar(
-    con::Console & console, const con::ConsoleSnapshot & snapshot, bool is_detached,
-    bool & auto_scroll, std::span<char> filter_buffer, ConsoleViewActions & actions);
-void draw_output_region(
+    con::Console & console, const con::ConsoleSnapshot & snapshot, const PtyViewStatus & pty_status,
+    bool is_detached, bool & auto_scroll, std::span<char> filter_buffer, ConsoleViewActions & actions);
+pty::TerminalSize draw_output_region(
     const con::ReadBuffer & buffer, std::string_view filter,
     bool auto_scroll, std::uint64_t & last_total_lines, float footer_height);
 void draw_completion_bar(
     const con::CompletionResult & completion, std::size_t & selected_candidate,
     std::optional<std::size_t> & pending_candidate_apply, bool & focus_input_next);
 void draw_input_bar(
-    con::Console & console, std::string_view prompt, std::span<char> input_buffer,
+    con::Console & console, std::string_view prompt, bool pty_running, std::span<char> input_buffer,
     InputCallbackState & cb_state, bool & focus_input_next);
 
 std::string_view active_ghost_hint(
@@ -62,14 +65,15 @@ std::string_view active_ghost_hint(
 
 } // namespace
 
-ConsoleViewActions ImGuiConsoleView::draw(con::Console & console, bool is_detached)
+ConsoleViewActions ImGuiConsoleView::draw(
+    con::Console & console, const PtyViewStatus & pty_status, bool is_detached)
 {
     ConsoleViewActions actions {};
     const con::ConsoleSnapshot snapshot = console.getSnapshot();
     const con::InputState input_state = console.copyInputState();
     const std::string_view prompt = input_state.getPrompt().empty() ? std::string_view {"> "} : input_state.getPrompt();
 
-    draw_toolbar(console, snapshot, is_detached, m_auto_scroll, m_filter_buffer, actions);
+    draw_toolbar(console, snapshot, pty_status, is_detached, m_auto_scroll, m_filter_buffer, actions);
     ImGui::Separator();
 
     const bool show_candidates = not m_completion_dismissed and not m_completion.getCandidates().empty();
@@ -82,7 +86,12 @@ ConsoleViewActions ImGuiConsoleView::draw(con::Console & console, bool is_detach
 
     // Lock-free read-only buffer; skips internal lock completely when revision is unchanged.
     (void)console.readLines(m_read_buffer);
-    draw_output_region(m_read_buffer, std::string_view {m_filter_buffer.data()}, m_auto_scroll, m_last_total_lines, footer_height);
+    const pty::TerminalSize measured_size = draw_output_region(
+        m_read_buffer, std::string_view {m_filter_buffer.data()}, m_auto_scroll, m_last_total_lines, footer_height);
+    if (measured_size.isValid() and measured_size != m_last_reported_size) {
+        m_last_reported_size = measured_size;
+        actions.m_pty_resize = measured_size;
+    }
     ImGui::Separator();
 
     if (show_candidates) {
@@ -100,7 +109,7 @@ ConsoleViewActions ImGuiConsoleView::draw(con::Console & console, bool is_detach
         .m_completion_dismissed = m_completion_dismissed,
         .m_cursor_at_end = m_cursor_at_end,
     };
-    draw_input_bar(console, prompt, m_input_buffer, cb_state, m_focus_input_next);
+    draw_input_bar(console, prompt, pty_status.m_running, m_input_buffer, cb_state, m_focus_input_next);
     return actions;
 }
 
@@ -317,8 +326,8 @@ int input_text_callback(ImGuiInputTextCallbackData * data)
 }
 
 void draw_toolbar(
-    con::Console & console, const con::ConsoleSnapshot & snapshot, bool is_detached,
-    bool & auto_scroll, std::span<char> filter_buffer, ConsoleViewActions & actions)
+    con::Console & console, const con::ConsoleSnapshot & snapshot, const PtyViewStatus & pty_status,
+    bool is_detached, bool & auto_scroll, std::span<char> filter_buffer, ConsoleViewActions & actions)
 {
     if (ImGui::Button("Clear")) { console.clear(con::ConsoleClearFlags::eOutput); }
     ImGui::SameLine();
@@ -334,19 +343,42 @@ void draw_toolbar(
     ImGui::InputTextWithHint("##filter", "Filter...", filter_buffer.data(), filter_buffer.size());
     ImGui::SameLine();
     if (ImGui::Button(is_detached ? "Dock In Window" : "Pop Out Window")) { actions.m_request_toggle_detach = true; }
-    if (is_detached) { return; }
+    if (not is_detached) {
+        ImGui::SameLine();
+        if (ImGui::Button("Hide (~)")) { actions.m_request_close_overlay = true; }
+    }
+    if (not pty_status.m_running) { return; }
+
     ImGui::SameLine();
-    if (ImGui::Button("Hide (~)")) { actions.m_request_close_overlay = true; }
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
+    if (ImGui::Button("Stop (^C)")) { actions.m_stop_pty = true; }
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    if (ImGui::Button("Kill")) { actions.m_kill_pty = true; }
+    ImGui::SameLine();
+    const std::string badge = std::format("[PTY: {} {:.1f}s]", pty_status.m_label, pty_status.m_elapsed_seconds);
+    ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", badge.c_str());
 }
 
-void draw_output_region(
+pty::TerminalSize measure_terminal_grid(ImVec2 region_size) noexcept
+{
+    const float char_w = std::max(1.0f, ImGui::CalcTextSize("M").x);
+    const float line_h = std::max(1.0f, ImGui::GetTextLineHeight() + k_output_item_spacing.y);
+    const auto cols = static_cast<std::uint16_t>(std::clamp(static_cast<int>(std::floor(region_size.x / char_w)), 24, 400));
+    const auto rows = static_cast<std::uint16_t>(std::clamp(static_cast<int>(std::floor(region_size.y / line_h)), 6, 120));
+    return pty::TerminalSize {.m_cols = cols, .m_rows = rows};
+}
+
+pty::TerminalSize draw_output_region(
     const con::ReadBuffer & buffer, std::string_view filter,
     bool auto_scroll, std::uint64_t & last_total_lines, float footer_height)
 {
+    pty::TerminalSize measured {};
     if (not ImGui::BeginChild("##scroll_region", ImVec2(0.0f, -footer_height), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
         ImGui::EndChild();
-        return;
+        return measured;
     }
+    measured = measure_terminal_grid(ImGui::GetContentRegionAvail());
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, k_output_item_spacing);
     if (filter.empty()) { draw_clipped_lines(buffer); }
     else { draw_filtered_lines(buffer, filter); }
@@ -358,6 +390,7 @@ void draw_output_region(
     last_total_lines = total_lines;
     ImGui::PopStyleVar();
     ImGui::EndChild();
+    return measured;
 }
 
 void draw_completion_bar(
@@ -391,7 +424,7 @@ void draw_completion_bar(
 }
 
 void draw_input_bar(
-    con::Console & console, std::string_view prompt, std::span<char> input_buffer,
+    con::Console & console, std::string_view prompt, bool pty_running, std::span<char> input_buffer,
     InputCallbackState & cb_state, bool & focus_input_next)
 {
     ImGui::AlignTextToFramePadding();
@@ -419,8 +452,11 @@ void draw_input_bar(
         ImGuiInputTextFlags_CallbackHistory |
         ImGuiInputTextFlags_CallbackEdit |
         ImGuiInputTextFlags_CallbackAlways;
+    const char * hint = pty_running
+        ? "Send input to active PTY, /detach, /eof, or Ctrl+C..."
+        : "Type !cmd, /run, /attach, /cd, /log, /progress, /help...";
     const bool submitted = ImGui::InputTextWithHint(
-        "##cmd_input", "Type message or /help, /log, /colors, /progress, /clear, /quit...",
+        "##cmd_input", hint,
         input_buffer.data(), input_buffer.size(), k_input_flags, &input_text_callback, &cb_state);
 
     const bool input_active = ImGui::IsItemActive();

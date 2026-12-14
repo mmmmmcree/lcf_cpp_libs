@@ -1,9 +1,14 @@
 #pragma once
 
+#include "pty/pty_runner.h"
+
 #include <console/Console.h>
+#include <pty/declarations/structs.h>
 #include <window/Display.h>
 
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace lcf::console_app {
 
@@ -15,6 +20,19 @@ struct MainHostActions
     bool m_log_warn = false;
     bool m_log_error = false;
     bool m_log_rainbow = false;
+    bool m_stop_pty = false;
+    bool m_kill_pty = false;
+    bool m_attach_python = false;
+    std::optional<std::string> m_run_shell_command {};
+    std::optional<lcf::pty::TerminalSize> m_pty_resize {};
+};
+
+struct DetachedConsoleActions
+{
+    bool m_request_toggle_detach = false;
+    bool m_stop_pty = false;
+    bool m_kill_pty = false;
+    std::optional<lcf::pty::TerminalSize> m_pty_resize {};
 };
 
 class UiSurface
@@ -26,10 +44,11 @@ public:
     virtual bool wantsTextInput() const noexcept = 0;
     virtual MainHostActions renderMainWindow(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console, bool has_detached_window, bool show_overlay) = 0;
-    virtual bool renderDetachedConsole(
+        lcf::console::Console & console, const PtyViewStatus & pty_status,
+        bool has_detached_window, bool show_overlay) = 0;
+    virtual DetachedConsoleActions renderDetachedConsole(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console) = 0;
+        lcf::console::Console & console, const PtyViewStatus & pty_status) = 0;
 };
 
 class UiBackend

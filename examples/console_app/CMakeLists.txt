@@ -11,6 +11,8 @@ set(imgui_sources
 set(console_app_sources
     console_app_main.cpp
     commands/app_commands.cpp
+    pty/pty_runner.cpp
+    pty/vt_stream_adapter.cpp
     ui/imgui/imgui_console_view.cpp
     ui/imgui/imgui_lcf_win.cpp
     ui/imgui/imgui_ui_backend.cpp
@@ -57,6 +59,7 @@ target_link_libraries(${console_app_target} PRIVATE
     LCFConsole::console
     LCFCli::cli
     LCFLog::log
+    LCFPty::pty
     LCFWindow::window
     ${console_app_target}_imgui
 )
