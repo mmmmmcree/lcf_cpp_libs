@@ -25,7 +25,6 @@ struct MainHostActions
     bool m_kill_pty = false;
     bool m_attach_python = false;
     bool m_open_terminal_shell = false;
-    bool m_open_terminal_agy = false;
     std::optional<std::string> m_run_shell_command {};
     std::optional<lcf::pty::TerminalSize> m_pty_resize {};
 };

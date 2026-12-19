@@ -55,8 +55,6 @@ void draw_pty_quick_tasks(const PtyViewStatus & pty_status, MainHostActions & ac
     ImGui::TextUnformatted("Interactive Terminal (lcf::vterm + lcf::pty):");
     ImGui::SameLine();
     if (ImGui::Button("Open Shell")) { actions.m_open_terminal_shell = true; }
-    ImGui::SameLine();
-    if (ImGui::Button("Launch agy")) { actions.m_open_terminal_agy = true; }
 }
 
 class ImGuiUiSurface final : public UiSurface
@@ -117,7 +115,7 @@ public:
         ImGui::End();
 
         if (not has_detached_window and show_overlay) {
-            const float scale = std::max(1.0f, snap.getScale().getX());
+            const float scale = std::max(1.0f, snap.getContentScale().getX());
             const ImVec2 disp_sz = ImGui::GetIO().DisplaySize;
             const float pad = 16.0f;
             const float top_y = std::min(disp_sz.y * 0.34f, 220.0f * scale);

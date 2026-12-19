@@ -37,7 +37,7 @@ public:
     PtyRunner(const PtyRunner &) = delete;
     PtyRunner & operator=(const PtyRunner &) = delete;
 public:
-    bool init(lcf::console::Console & console, lcf::pty::AnyWakeableRef ui_wake);
+    bool init(lcf::console::Console & console, lcf::pty::utils::AnyWakeableRef ui_wake);
     void shutdown();
 
     void runShellCommand(std::string_view command_line);
@@ -76,7 +76,7 @@ private:
     void notifyUi() const noexcept;
 private:
     lcf::console::Console * m_console_p = nullptr;
-    lcf::pty::AnyWakeableRef m_ui_wake {};
+    lcf::pty::utils::AnyWakeableRef m_ui_wake {};
     lcf::pty::PseudoTerminal m_terminal {};
     VtStreamAdapter m_adapter {};
     std::thread m_io_thread {};

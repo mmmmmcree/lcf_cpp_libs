@@ -83,7 +83,7 @@ void dispatch_log_message(std::string_view level, std::string_view message)
 std::expected<void, std::string> validate_int_range(
     std::string_view raw, int min_val, int max_val, std::string_view name)
 {
-    const auto parsed = cli::ValueTraits<int>::parse(raw);
+    const auto parsed = cli::utils::value_traits<int>::parse(raw);
     if (not parsed or *parsed < min_val or *parsed > max_val) {
         return std::unexpected(std::format("{} must be between {} and {}", name, min_val, max_val));
     }
@@ -150,7 +150,7 @@ void AppCommands::init(const con::Console & console, CommandCallbacks callbacks)
             .setName("console_app")
             .setDescription("Interactive developer console powered by lcf::console + lcf::cli + lcf::log + lcf::pty + lcf::win.")
             .setMemoryResource(m_arena));
-    registry.root().setRequireSubcommand(true);
+    registry.getRoot().setRequireSubcommand(true);
 
     auto help_cmd = registry.addCommand("/help", "Show available commands or subcommand usage");
     help_cmd.addPositional("command", m_help_target, "Optional command name")

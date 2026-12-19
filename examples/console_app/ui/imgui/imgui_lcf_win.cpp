@@ -143,12 +143,12 @@ int to_imgui_mouse_button(win::MouseButton button) noexcept
     }
 }
 
-void sync_mods(ImGuiIO & io, win::KeyModFlags mods) noexcept
+void sync_mods(ImGuiIO & io, win::KeyModifierFlags mods) noexcept
 {
-    io.AddKeyEvent(ImGuiMod_Ctrl, win::has_flags(mods, win::KeyModFlags::eControl));
-    io.AddKeyEvent(ImGuiMod_Shift, win::has_flags(mods, win::KeyModFlags::eShift));
-    io.AddKeyEvent(ImGuiMod_Alt, win::has_flags(mods, win::KeyModFlags::eAlt));
-    io.AddKeyEvent(ImGuiMod_Super, win::has_flags(mods, win::KeyModFlags::eSuper));
+    io.AddKeyEvent(ImGuiMod_Ctrl, win::utils::has_flags(mods, win::KeyModifierFlags::eControl));
+    io.AddKeyEvent(ImGuiMod_Shift, win::utils::has_flags(mods, win::KeyModifierFlags::eShift));
+    io.AddKeyEvent(ImGuiMod_Alt, win::utils::has_flags(mods, win::KeyModifierFlags::eAlt));
+    io.AddKeyEvent(ImGuiMod_Super, win::utils::has_flags(mods, win::KeyModifierFlags::eSuper));
 }
 
 const ImWchar * terminal_base_glyph_ranges() noexcept
@@ -390,36 +390,36 @@ void feed_window_event_to_imgui(ImGuiContext * ctx, const win::Event & ev, float
 
     std::visit([&](const auto & payload) {
         using T = std::decay_t<decltype(payload)>;
-        if constexpr (std::is_same_v<T, win::PointerMoveEvent>) {
+        if constexpr (std::is_same_v<T, win::CursorMoveEvent>) {
             io.AddMousePosEvent(payload.getX(), payload.getY());
-        } else if constexpr (std::is_same_v<T, win::PointerLeaveEvent>) {
+        } else if constexpr (std::is_same_v<T, win::CursorLeaveEvent>) {
             io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         } else if constexpr (std::is_same_v<T, win::MouseButtonPressedEvent>) {
-            sync_mods(io, payload.getMods());
+            sync_mods(io, payload.getModifiers());
             if (const int btn = to_imgui_mouse_button(payload.getButton()); btn >= 0) {
                 io.AddMousePosEvent(payload.getX(), payload.getY());
                 io.AddMouseButtonEvent(btn, true);
             }
         } else if constexpr (std::is_same_v<T, win::MouseButtonReleasedEvent>) {
-            sync_mods(io, payload.getMods());
+            sync_mods(io, payload.getModifiers());
             if (const int btn = to_imgui_mouse_button(payload.getButton()); btn >= 0) {
                 io.AddMousePosEvent(payload.getX(), payload.getY());
                 io.AddMouseButtonEvent(btn, false);
             }
         } else if constexpr (std::is_same_v<T, win::MouseScrollEvent>) {
-            sync_mods(io, payload.getMods());
+            sync_mods(io, payload.getModifiers());
             io.AddMouseWheelEvent(payload.getDeltaX(), payload.getDeltaY());
         } else if constexpr (std::is_same_v<T, win::FocusGainedEvent>) {
             io.AddFocusEvent(true);
         } else if constexpr (std::is_same_v<T, win::FocusLostEvent>) {
             io.AddFocusEvent(false);
         } else if constexpr (std::is_same_v<T, win::KeyPressedEvent>) {
-            sync_mods(io, payload.getMods());
+            sync_mods(io, payload.getModifiers());
             if (const ImGuiKey ik = to_imgui_key(payload.getKey()); ik != ImGuiKey_None) {
                 io.AddKeyEvent(ik, true);
             }
         } else if constexpr (std::is_same_v<T, win::KeyReleasedEvent>) {
-            sync_mods(io, payload.getMods());
+            sync_mods(io, payload.getModifiers());
             if (const ImGuiKey ik = to_imgui_key(payload.getKey()); ik != ImGuiKey_None) {
                 io.AddKeyEvent(ik, false);
             }

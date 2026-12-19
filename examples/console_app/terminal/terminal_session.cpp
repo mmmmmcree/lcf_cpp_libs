@@ -2,6 +2,7 @@
 
 #include <log/log.h>
 
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -50,7 +51,7 @@ pty::SpawnOptions build_default_shell_options(std::string_view cwd, std::string 
 
 } // namespace
 
-bool TerminalSession::init(vt::AnyWakeableRef ui_wake)
+bool TerminalSession::init(vt::utils::AnyWakeableRef ui_wake)
 {
     m_ui_wake = ui_wake;
 
@@ -79,9 +80,6 @@ bool TerminalSession::init(vt::AnyWakeableRef ui_wake)
     }
     m_pty = std::move(*expected_pty);
 
-    m_vterm.setReplyCallback([this](std::string_view reply) {
-        if (m_running.load(std::memory_order_acquire)) { (void)m_pty.write(reply); }
-    });
     m_pty.setOutputCallback([this](std::string_view chunk) { this->onPtyOutput(chunk); });
     m_pty.setExitCallback([this](pty::ExitStatus status) { this->onPtyExit(status); });
 
@@ -109,11 +107,6 @@ void TerminalSession::startDefaultShell()
     const vt::TerminalSize sz = this->getStatus().m_size;
     opts.setSize({sz.getCols(), sz.getRows()});
     this->postRequest(SpawnRequest {.m_options = std::move(opts), .m_label = std::move(label)});
-}
-
-void TerminalSession::startAgy()
-{
-    this->startShellCommand("agy", "agy");
 }
 
 void TerminalSession::startShellCommand(std::string_view command_line, std::string_view label)
@@ -146,7 +139,7 @@ void TerminalSession::sendKey(vt::KeyEvent event)
 {
     if (not this->isRunning() or not m_vterm) { return; }
     const vt::EncodedInput encoded = m_vterm.encodeKey(event);
-    if (not encoded.empty()) { (void)m_pty.write(encoded.view()); }
+    if (not encoded.isEmpty()) { (void)m_pty.write(encoded.view()); }
 }
 
 void TerminalSession::sendText(std::string_view utf8_text)
@@ -168,19 +161,19 @@ void TerminalSession::sendMouse(vt::MouseEvent event)
 {
     if (not this->isRunning() or not m_vterm) { return; }
     const vt::EncodedInput encoded = m_vterm.encodeMouse(event);
-    if (not encoded.empty()) { (void)m_pty.write(encoded.view()); }
+    if (not encoded.isEmpty()) { (void)m_pty.write(encoded.view()); }
 }
 
 void TerminalSession::sendFocus(bool focused)
 {
     if (not this->isRunning() or not m_vterm) { return; }
     const vt::EncodedInput encoded = m_vterm.encodeFocus(focused);
-    if (not encoded.empty()) { (void)m_pty.write(encoded.view()); }
+    if (not encoded.isEmpty()) { (void)m_pty.write(encoded.view()); }
 }
 
 void TerminalSession::resize(vt::TerminalSize size)
 {
-    if (not size.isValid()) { return; }
+    if (size.isEmpty()) { return; }
     if (this->isRunning()) {
         {
             std::scoped_lock req_lock {m_request_mutex};
@@ -226,10 +219,10 @@ vt::ScreenBufferCapacity TerminalSession::getScreenBufferCapacity() const noexce
     return m_vterm ? m_vterm.getScreenBufferCapacity() : vt::ScreenBufferCapacity {};
 }
 
-std::expected<bool, std::error_code> TerminalSession::readScreen(
+std::expected<vt::ReadStatus, std::error_code> TerminalSession::readScreen(
     vt::ScreenBuffer & target, std::size_t scroll_offset) const noexcept
 {
-    if (not m_vterm) { return false; }
+    if (not m_vterm) { return vt::ReadStatus::eUnchanged; }
     std::shared_lock gate {m_screen_gate_mutex};
     return m_vterm.readScreen(target, scroll_offset);
 }
@@ -352,7 +345,7 @@ void TerminalSession::executeStop()
 
 void TerminalSession::executeResize(vt::TerminalSize size)
 {
-    if (not size.isValid()) { return; }
+    if (size.isEmpty()) { return; }
     this->flushOutputBatch();
 
     if (not m_running.load(std::memory_order_acquire)) {
@@ -395,6 +388,11 @@ void TerminalSession::flushOutputBatch()
     if (m_output_batch.empty() or not m_vterm) { return; }
     m_vterm.feed(m_output_batch);
     m_output_batch.clear();
+    if (not m_running.load(std::memory_order_acquire)) { return; }
+    std::array<char, 512> reply_buf {};
+    while (const std::size_t n = m_vterm.readReplies(reply_buf)) {
+        (void)m_pty.write(std::string_view {reply_buf.data(), n});
+    }
 }
 
 void TerminalSession::onPtyOutput(std::string_view raw_bytes)

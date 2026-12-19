@@ -87,7 +87,7 @@ struct WindowHost
         WindowHost host {.m_window = std::move(*expected)};
         const auto snap = host.m_window.getStateSnapshot();
         host.m_surface = ui_backend.createSurface(
-            host.m_window.getNativeHandle(), snap.getPixelSize(), snap.getScale().getX());
+            host.m_window.getNativeHandle(), snap.getPixelSize(), snap.getContentScale().getX());
         if (not host.m_surface) { host.destroy(); }
         return host;
     }
@@ -102,7 +102,7 @@ struct WindowHost
 
     void feedEvent(const win::Event & event) const
     {
-        m_surface->feedEvent(event, m_window.getStateSnapshot().getScale().getX());
+        m_surface->feedEvent(event, m_window.getStateSnapshot().getContentScale().getX());
     }
 
     win::Window m_window {};
@@ -344,10 +344,9 @@ private:
         if (actions.m_stop_pty) { (void)m_pty_runner.sendInterrupt(); }
         if (actions.m_kill_pty) { m_pty_runner.detach(); }
         if (actions.m_pty_resize.has_value()) { m_pty_runner.resize(*actions.m_pty_resize); }
-        if (actions.m_open_terminal_shell or actions.m_open_terminal_agy) {
+        if (actions.m_open_terminal_shell) {
             m_show_overlay_console = true;
-            if (actions.m_open_terminal_agy) { m_terminal_session.startAgy(); }
-            else { m_terminal_session.startDefaultShell(); }
+            m_terminal_session.startDefaultShell();
             UiSurface * target = m_detached.isValid() ? m_detached.m_surface.get() : m_main.m_surface.get();
             if (target) { target->selectTerminalTab(true); }
         }
@@ -422,10 +421,10 @@ private:
                 } else if constexpr (std::is_same_v<T, win::KeyPressedEvent>) {
                     if (not is_main) { return; }
                     if (payload.getKey() == win::KeyCode::eF11) {
-                        const auto mode = m_main.m_window.isFullscreen() ? win::WindowMode::eWindowed : win::WindowMode::eBorderlessFullscreen;
-                        m_main.m_window.setWindowMode(mode);
+                        const auto mode = m_main.m_window.getStateSnapshot().isFullscreen() ? win::WindowMode::eWindowed : win::WindowMode::eFullscreen;
+                        m_main.m_window.setMode(mode);
                     } else if (payload.getKey() == win::KeyCode::eGrave) {
-                        if (win::has_flags(payload.getMods(), win::KeyModFlags::eControl)
+                        if (win::utils::has_flags(payload.getModifiers(), win::KeyModifierFlags::eControl)
                             or not m_main.m_surface->wantsTextInput()) {
                             m_show_overlay_console = not m_show_overlay_console;
                         }
@@ -468,7 +467,7 @@ int main(int argc, char ** argv)
         cli::RegistryOptions {}
             .setName("lcf_example_console_app")
             .setDescription("Cross-library developer console app (lcf::console + lcf::cli + lcf::log + lcf::pty + lcf::vterm + lcf::win).")};
-    cli::Command launch_root = launch_registry.root();
+    cli::Command launch_root = launch_registry.getRoot();
     launch_root.addFlag("--smoke", config.m_smoke_mode, "Run headless initialization smoke check and exit");
     launch_root.addOption("--title", config.m_title, "Main window title");
     launch_root.addOption("--width", config.m_width, "Initial logical window width");

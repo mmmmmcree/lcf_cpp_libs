@@ -30,7 +30,7 @@ std::string build_session_prompt(std::string_view label, bool attached_repl)
 
 } // namespace
 
-bool PtyRunner::init(con::Console & console, pty::AnyWakeableRef ui_wake)
+bool PtyRunner::init(con::Console & console, pty::utils::AnyWakeableRef ui_wake)
 {
     m_console_p = &console;
     m_ui_wake = ui_wake;
@@ -152,7 +152,7 @@ bool PtyRunner::sendEof()
 
 void PtyRunner::resize(pty::TerminalSize size)
 {
-    if (not size.isValid()) { return; }
+    if (size.isEmpty()) { return; }
     {
         std::scoped_lock lock {m_state_mutex};
         if (m_size == size) { return; }

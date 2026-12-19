@@ -35,11 +35,10 @@ public:
     TerminalSession(const TerminalSession &) = delete;
     TerminalSession & operator=(const TerminalSession &) = delete;
 public:
-    bool init(lcf::vterm::AnyWakeableRef ui_wake);
+    bool init(lcf::vterm::utils::AnyWakeableRef ui_wake);
     void shutdown();
 
     void startDefaultShell();
-    void startAgy();
     void startShellCommand(std::string_view command_line, std::string_view label = {});
     void stop();
     void clearScreen();
@@ -56,7 +55,7 @@ public:
     bool isRunning() const noexcept { return m_running.load(std::memory_order_acquire); }
     TerminalViewStatus getStatus() const;
     lcf::vterm::ScreenBufferCapacity getScreenBufferCapacity() const noexcept;
-    std::expected<bool, std::error_code> readScreen(
+    std::expected<lcf::vterm::ReadStatus, std::error_code> readScreen(
         lcf::vterm::ScreenBuffer & target, std::size_t scroll_offset = 0u) const noexcept;
     bool waitForIdle(std::chrono::milliseconds timeout);
 private:
@@ -80,7 +79,7 @@ private:
     void postRequest(PendingRequest request);
     void notifyUi() const noexcept;
 private:
-    lcf::vterm::AnyWakeableRef m_ui_wake {};
+    lcf::vterm::utils::AnyWakeableRef m_ui_wake {};
     lcf::pty::PseudoTerminal m_pty {};
     lcf::vterm::VirtualTerminal m_vterm {};
     std::thread m_io_thread {};

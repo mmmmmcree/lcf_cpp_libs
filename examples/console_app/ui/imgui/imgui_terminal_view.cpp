@@ -80,12 +80,12 @@ Utf8Glyph encode_codepoint_utf8(char32_t cp) noexcept
 
 ResolvedCellColors resolve_cell_colors(const vt::TextStyle & style) noexcept
 {
-    vt::Rgb fg = vt::resolve_rgb(style.getForeground(), vt::config::k_default_foreground);
-    vt::Rgb bg = vt::resolve_rgb(style.getBackground(), vt::config::k_default_background);
+    vt::Rgb fg = vt::utils::resolve_rgb(style.getForeground(), vt::config::k_default_foreground);
+    vt::Rgb bg = vt::utils::resolve_rgb(style.getBackground(), vt::config::k_default_background);
 
     if (style.isBold() and style.getForeground().isIndexed()) {
-        if (const auto idx = style.getForeground().getIndex(); idx and *idx < 8u) {
-            fg = vt::xterm_color_to_rgb(static_cast<std::uint8_t>(*idx + 8u));
+        if (const auto idx = style.getForeground().getIndex(); idx and std::to_underlying(*idx) < 8u) {
+            fg = vt::utils::xterm_color_to_rgb(static_cast<std::uint8_t>(std::to_underlying(*idx) + 8u));
         }
     }
     if (style.isInverse()) { std::swap(fg, bg); }
@@ -99,12 +99,12 @@ ResolvedCellColors resolve_cell_colors(const vt::TextStyle & style) noexcept
     };
 }
 
-vt::KeyModFlags current_key_mods(const ImGuiIO & io) noexcept
+vt::KeyModifierFlags current_key_mods(const ImGuiIO & io) noexcept
 {
-    vt::KeyModFlags mods = vt::KeyModFlags::eNone;
-    if (io.KeyShift) { mods |= vt::KeyModFlags::eShift; }
-    if (io.KeyAlt) { mods |= vt::KeyModFlags::eAlt; }
-    if (io.KeyCtrl) { mods |= vt::KeyModFlags::eControl; }
+    vt::KeyModifierFlags mods = vt::KeyModifierFlags::eNone;
+    if (io.KeyShift) { mods |= vt::KeyModifierFlags::eShift; }
+    if (io.KeyAlt) { mods |= vt::KeyModifierFlags::eAlt; }
+    if (io.KeyCtrl) { mods |= vt::KeyModifierFlags::eControl; }
     return mods;
 }
 
@@ -336,13 +336,6 @@ void ImGuiTerminalView::drawToolbar(
         m_focus_next = true;
     }
     ImGui::SameLine();
-    if (ImGui::Button("agy")) {
-        session.startAgy();
-        m_scroll_offset = 0u;
-        this->clearSelection();
-        m_focus_next = true;
-    }
-    ImGui::SameLine();
     if (status.m_running) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
         if (ImGui::Button("Stop")) { session.stop(); }
@@ -422,7 +415,7 @@ void ImGuiTerminalView::syncScreen(
     const vt::TerminalSize desired {static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)};
 
     constexpr double k_drag_resize_debounce_seconds = 0.12;
-    if (not status.m_started_once or not m_committed_size.isValid()) {
+    if (not status.m_started_once or m_committed_size.isEmpty()) {
         session.resize(desired);
         m_committed_size = desired;
         m_measured_size = desired;
@@ -478,13 +471,14 @@ void ImGuiTerminalView::drawCursor(float origin_x, float origin_y, float cell_w,
     if (m_scroll_offset > 0u) { return; }
     const vt::CursorState cursor = m_screen.getCursor();
     if (not cursor.isVisible()) { return; }
-    if (cursor.getRow() >= m_screen.getRows() or cursor.getCol() >= m_screen.getCols()) { return; }
+    const vt::GridPosition cursor_pos = cursor.getPosition();
+    if (cursor_pos.getRow() >= m_screen.getRows() or cursor_pos.getCol() >= m_screen.getCols()) { return; }
     if (m_focused and cursor.isBlinking() and std::fmod(ImGui::GetTime(), 1.0) >= 0.65) { return; }
 
-    const vt::Cell & cell = m_screen.getCell(cursor.getRow(), cursor.getCol());
+    const vt::Cell & cell = m_screen.getCell(cursor_pos.getRow(), cursor_pos.getCol());
     const float span_w = (cell.isWideLead() ? 2.0f : 1.0f) * cell_w;
-    const float x0 = origin_x + static_cast<float>(cursor.getCol()) * cell_w;
-    const float y0 = origin_y + static_cast<float>(cursor.getRow()) * cell_h;
+    const float x0 = origin_x + static_cast<float>(cursor_pos.getCol()) * cell_w;
+    const float y0 = origin_y + static_cast<float>(cursor_pos.getRow()) * cell_h;
     const float x1 = x0 + span_w;
     const float y1 = y0 + cell_h;
 
@@ -529,7 +523,7 @@ void ImGuiTerminalView::handleMouse(
 
     const vt::GridPosition cell = mouse_pos_to_cell(
         io.MousePos, origin_x, origin_y, cell_w, cell_h, m_screen.getRows(), m_screen.getCols());
-    const vt::KeyModFlags mods = current_key_mods(io);
+    const vt::KeyModifierFlags mods = current_key_mods(io);
     const bool track_mouse = m_screen.isMouseTrackingEnabled() and not io.KeyShift;
 
     if (canvas_hovered and io.MouseWheel != 0.0f) {
@@ -537,7 +531,7 @@ void ImGuiTerminalView::handleMouse(
         if (track_mouse) {
             const vt::MouseButton wheel_btn = (io.MouseWheel > 0.0f) ? vt::MouseButton::eWheelUp : vt::MouseButton::eWheelDown;
             for (int i = 0; i < steps; ++i) {
-                session.sendMouse({vt::MouseEventKind::eWheel, wheel_btn, cell.getRow(), cell.getCol(), mods});
+                session.sendMouse({vt::MouseEventKind::eWheel, wheel_btn, cell, mods});
             }
         } else {
             const std::size_t delta = static_cast<std::size_t>(steps) * k_wheel_scroll_lines;
@@ -554,11 +548,11 @@ void ImGuiTerminalView::handleMouse(
         for (const MouseButtonPair & pair : k_mouse_buttons) {
             if (canvas_hovered and ImGui::IsMouseClicked(pair.m_imgui_button)) {
                 m_held_mouse_button = pair.m_vt_button;
-                session.sendMouse({vt::MouseEventKind::ePress, pair.m_vt_button, cell.getRow(), cell.getCol(), mods});
+                session.sendMouse({vt::MouseEventKind::ePress, pair.m_vt_button, cell, mods});
             }
             if (ImGui::IsMouseReleased(pair.m_imgui_button) and m_held_mouse_button == pair.m_vt_button) {
                 m_held_mouse_button = vt::MouseButton::eNone;
-                session.sendMouse({vt::MouseEventKind::eRelease, pair.m_vt_button, cell.getRow(), cell.getCol(), mods});
+                session.sendMouse({vt::MouseEventKind::eRelease, pair.m_vt_button, cell, mods});
             }
         }
         const bool want_move = m_held_mouse_button != vt::MouseButton::eNone
@@ -566,7 +560,7 @@ void ImGuiTerminalView::handleMouse(
         if (want_move and (not m_has_last_mouse_cell or cell != m_last_mouse_cell)) {
             m_last_mouse_cell = cell;
             m_has_last_mouse_cell = true;
-            session.sendMouse({vt::MouseEventKind::eMove, m_held_mouse_button, cell.getRow(), cell.getCol(), mods});
+            session.sendMouse({vt::MouseEventKind::eMove, m_held_mouse_button, cell, mods});
         }
         return;
     }
@@ -597,7 +591,7 @@ void ImGuiTerminalView::handleMouse(
 void ImGuiTerminalView::handleKeyboard(TerminalSession & session)
 {
     const ImGuiIO & io = ImGui::GetIO();
-    const vt::KeyModFlags mods = current_key_mods(io);
+    const vt::KeyModifierFlags mods = current_key_mods(io);
 
     if ((io.KeyCtrl and io.KeyShift and ImGui::IsKeyPressed(ImGuiKey_C, true))
         or (io.KeyCtrl and not io.KeyShift and ImGui::IsKeyPressed(ImGuiKey_Insert, true))) {

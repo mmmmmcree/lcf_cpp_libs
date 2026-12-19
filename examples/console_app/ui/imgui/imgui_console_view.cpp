@@ -88,7 +88,7 @@ ConsoleViewActions ImGuiConsoleView::draw(
     (void)console.readLines(m_read_buffer);
     const pty::TerminalSize measured_size = draw_output_region(
         m_read_buffer, std::string_view {m_filter_buffer.data()}, m_auto_scroll, m_last_total_lines, footer_height);
-    if (measured_size.isValid() and measured_size != m_last_reported_size) {
+    if (not measured_size.isEmpty() and measured_size != m_last_reported_size) {
         m_last_reported_size = measured_size;
         actions.m_pty_resize = measured_size;
     }
@@ -133,7 +133,7 @@ constexpr con::Rgb stream_fallback_rgb(con::StreamKind stream_kind) noexcept
 
 ImVec4 resolve_segment_color(const con::TextSegment & segment, con::StreamKind stream_kind) noexcept
 {
-    const con::Rgb rgb = con::resolve_rgb(segment.getStyle().getForeground(), stream_fallback_rgb(stream_kind));
+    const con::Rgb rgb = con::utils::resolve_rgb(segment.getStyle().getForeground(), stream_fallback_rgb(stream_kind));
     const float alpha = segment.getStyle().isDim() ? k_dim_alpha : k_opaque_alpha;
     return ImVec4(
         static_cast<float>(rgb.getR()) / k_rgb_channel_max,
@@ -331,7 +331,7 @@ void draw_toolbar(
 {
     if (ImGui::Button("Clear")) { console.clear(con::ConsoleClearFlags::eOutput); }
     ImGui::SameLine();
-    bool mirror_host = not con::has_flags(snapshot.getFlags(), con::ConsoleFlags::eNoHostOutput);
+    bool mirror_host = not con::utils::has_flags(snapshot.getFlags(), con::ConsoleFlags::eNoHostOutput);
     if (ImGui::Checkbox("Mirror Terminal", &mirror_host)) {
         if (mirror_host) { console.removeFlags(con::ConsoleFlags::eNoHostOutput); }
         else { console.addFlags(con::ConsoleFlags::eNoHostOutput); }

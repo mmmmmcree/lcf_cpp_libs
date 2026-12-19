@@ -101,7 +101,7 @@ std::unique_ptr<WindowRenderer> WindowRenderer::create(
     lcf::win::PixelSize,
     float dpi_scale)
 {
-    auto * layer = (__bridge CAMetalLayer *)const_cast<void *>(handle.getLayer());
+    auto * layer = (__bridge CAMetalLayer *)const_cast<void *>(handle.getMetalLayer());
     auto renderer = std::make_unique<MetalWindowRenderer>();
     if (not renderer->init(layer, dpi_scale)) { return nullptr; }
     return renderer;
