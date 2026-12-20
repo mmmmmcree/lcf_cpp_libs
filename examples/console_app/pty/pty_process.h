@@ -70,7 +70,7 @@ public:
     void stop();
     std::error_code write(std::string_view raw_bytes);
     std::error_code writeLine(std::string_view utf8_line);
-    std::error_code sendSignal(lcf::pty::ControlSignal signal);
+    std::error_code sendSignal(lcf::pty::EControlSignal signal);
     void resize(lcf::pty::TerminalSize size);
 
     bool isRunning() const noexcept { return m_running.load(std::memory_order_acquire); }

@@ -30,15 +30,15 @@ namespace {
 void apply_single_console_input(ConsoleNode & node, const ConsoleInputActions & input)
 {
     con::Console & console = node.m_console_host.getConsole();
-    if (input.m_clear_output) { console.clear(con::ConsoleClearFlags::eOutput); }
+    if (input.m_clear_output) { console.clear(con::EConsoleClearFlags::Output); }
     if (input.m_mirror_host_output.has_value()) {
-        if (*input.m_mirror_host_output) { console.removeFlags(con::ConsoleFlags::eNoHostOutput); }
-        else { console.addFlags(con::ConsoleFlags::eNoHostOutput); }
+        if (*input.m_mirror_host_output) { console.removeFlags(con::EConsoleFlags::NoHostOutput); }
+        else { console.addFlags(con::EConsoleFlags::NoHostOutput); }
     }
     if (input.m_trigger_interrupt) { console.triggerInterrupt(); }
     if (input.m_submit_line.has_value()) {
         console.setInputText(*input.m_submit_line);
-        console.applyAction(con::EditAction::eSubmit);
+        console.applyAction(con::EEditAction::Submit);
     }
     if (input.m_grid_resize.has_value()) { node.m_console_pty.resize(*input.m_grid_resize); }
 }
@@ -46,18 +46,18 @@ void apply_single_console_input(ConsoleNode & node, const ConsoleInputActions & 
 void emit_progress_text(bool is_root, con::Console & console, std::string_view text)
 {
     if (is_root) { std::cout << text << std::flush; }
-    else { console.write(con::StreamKind::eStdout, text); }
+    else { console.write(con::EStreamKind::Stdout, text); }
 }
 
 void emit_progress_summary(bool is_root, con::Console & console, bool cancelled)
 {
     if (cancelled) {
         if (is_root) { log::warn("Progress interrupted."); }
-        else { console.writeLine(con::StreamKind::eStderr, "Progress interrupted."); }
+        else { console.writeLine(con::EStreamKind::Stderr, "Progress interrupted."); }
         return;
     }
     if (is_root) { log::info("Progress complete."); }
-    else { console.writeLine(con::StreamKind::eSystem, "Progress complete."); }
+    else { console.writeLine(con::EStreamKind::System, "Progress complete."); }
 }
 
 bool is_renderable_snapshot(const win::WindowStateSnapshot & snap) noexcept
@@ -111,15 +111,15 @@ bool AppSession::init()
     }
 
     ConsoleTreeOptions tree_options {
-        .m_root_redirect_streams = con::StandardStreamFlags::eAll,
-        .m_root_flags = con::ConsoleFlags::eNone,
+        .m_root_redirect_streams = con::EStandardStreamFlags::All,
+        .m_root_flags = con::EConsoleFlags::None,
         .m_root_start_io_thread = not m_config.m_smoke_mode,
         .m_output_wake_target = m_display,
         .m_input_wake_target = m_cli_wake_signal,
         .m_pty_wake_target = m_display,
     };
     if (m_config.m_smoke_mode) {
-        tree_options.m_root_flags = con::ConsoleFlags::eNoHostOutput | con::ConsoleFlags::eNoHostInput;
+        tree_options.m_root_flags = con::EConsoleFlags::NoHostOutput | con::EConsoleFlags::NoHostInput;
     }
     if (not m_console_tree.init(m_pty_poller_host, tree_options)) { return false; }
 
@@ -136,13 +136,13 @@ bool AppSession::init()
             this->runProgressDemo(node_id, steps, delay_ms);
         },
         .m_on_split_terminal = [this](std::string_view dir) {
-            this->queueWorkspaceCommand(PendingWorkspaceCommand::Kind::eSplit, dir);
+            this->queueWorkspaceCommand(PendingWorkspaceCommand::EKind::Split, dir);
         },
         .m_on_tab_action = [this](std::string_view action) {
-            this->queueWorkspaceCommand(PendingWorkspaceCommand::Kind::eTab, action);
+            this->queueWorkspaceCommand(PendingWorkspaceCommand::EKind::Tab, action);
         },
         .m_on_window_action = [this](std::string_view action) {
-            this->queueWorkspaceCommand(PendingWorkspaceCommand::Kind::eWindow, action);
+            this->queueWorkspaceCommand(PendingWorkspaceCommand::EKind::Window, action);
         },
     });
 
@@ -167,7 +167,7 @@ bool AppSession::init()
     } else {
         win_opts.setSizeRatio(0.65f, 0.65f);
     }
-    if (m_config.m_smoke_mode and not m_config.m_visible_smoke) { win_opts.addFlags(win::WindowFlags::eHidden); }
+    if (m_config.m_smoke_mode and not m_config.m_visible_smoke) { win_opts.addFlags(win::EWindowFlags::Hidden); }
 
     m_main_host = WindowHost::create(m_display, win_opts);
     if (not m_main_host.isValid()) {
@@ -245,7 +245,7 @@ int AppSession::run()
 std::vector<AppSession::CollectedWindowActions> AppSession::renderFrame(
     float dt, const ConsoleNodeView & console_root_view, bool allow_vsync, bool * out_paced_by_vsync)
 {
-    enum class RenderSlot : std::uint8_t { eNone, eMain, eDetached, eExtra };
+    enum class ERenderSlot : std::uint8_t { None, Main, Detached, Extra };
 
     const win::WindowStateSnapshot main_snap = m_main_host.m_window.getStateSnapshot();
     win::WindowStateSnapshot detached_snap {};
@@ -257,24 +257,24 @@ std::vector<AppSession::CollectedWindowActions> AppSession::renderFrame(
         else { extra_snaps.emplace_back(); }
     }
 
-    RenderSlot vsync_slot = RenderSlot::eNone;
+    ERenderSlot vsync_slot = ERenderSlot::None;
     std::size_t vsync_extra_index = 0u;
     for (std::size_t i = m_extra_windows.size(); i > 0u; --i) {
         const std::size_t idx = i - 1u;
         if (m_extra_windows[idx].isValid() and is_renderable_snapshot(extra_snaps[idx])) {
-            vsync_slot = RenderSlot::eExtra;
+            vsync_slot = ERenderSlot::Extra;
             vsync_extra_index = idx;
             break;
         }
     }
-    if (vsync_slot == RenderSlot::eNone and m_detached_host.isValid() and is_renderable_snapshot(detached_snap)) {
-        vsync_slot = RenderSlot::eDetached;
+    if (vsync_slot == ERenderSlot::None and m_detached_host.isValid() and is_renderable_snapshot(detached_snap)) {
+        vsync_slot = ERenderSlot::Detached;
     }
-    if (vsync_slot == RenderSlot::eNone and m_main_host.isValid() and is_renderable_snapshot(main_snap)) {
-        vsync_slot = RenderSlot::eMain;
+    if (vsync_slot == ERenderSlot::None and m_main_host.isValid() and is_renderable_snapshot(main_snap)) {
+        vsync_slot = ERenderSlot::Main;
     }
     if (out_paced_by_vsync != nullptr) {
-        *out_paced_by_vsync = allow_vsync and vsync_slot != RenderSlot::eNone;
+        *out_paced_by_vsync = allow_vsync and vsync_slot != ERenderSlot::None;
     }
 
     std::vector<CollectedWindowActions> frame_actions;
@@ -282,7 +282,7 @@ std::vector<AppSession::CollectedWindowActions> AppSession::renderFrame(
     WorkspaceRenderView main_view {.m_console_root_p = &console_root_view};
     if (m_detached_host.isValid()) { main_view.m_console_root_p = nullptr; }
     m_terminal_workspace.populateRenderView(main_key, main_view);
-    const bool main_vsync = allow_vsync and vsync_slot == RenderSlot::eMain;
+    const bool main_vsync = allow_vsync and vsync_slot == ERenderSlot::Main;
     frame_actions.push_back(CollectedWindowActions {
         .m_window_key = main_key,
         .m_actions = m_main_host.m_surface->renderMainWindow(
@@ -292,7 +292,7 @@ std::vector<AppSession::CollectedWindowActions> AppSession::renderFrame(
 
     if (m_detached_host.isValid()) {
         WorkspaceRenderView detached_view {.m_console_root_p = &console_root_view};
-        const bool detached_vsync = allow_vsync and vsync_slot == RenderSlot::eDetached;
+        const bool detached_vsync = allow_vsync and vsync_slot == ERenderSlot::Detached;
         frame_actions.push_back(CollectedWindowActions {
             .m_window_key = m_detached_host.getKey(),
             .m_actions = m_detached_host.m_surface->renderSecondaryWindow(
@@ -306,7 +306,7 @@ std::vector<AppSession::CollectedWindowActions> AppSession::renderFrame(
         const WindowKey extra_key = extra.getKey();
         WorkspaceRenderView extra_view {};
         m_terminal_workspace.populateRenderView(extra_key, extra_view);
-        const bool extra_vsync = allow_vsync and vsync_slot == RenderSlot::eExtra and vsync_extra_index == i;
+        const bool extra_vsync = allow_vsync and vsync_slot == ERenderSlot::Extra and vsync_extra_index == i;
         frame_actions.push_back(CollectedWindowActions {
             .m_window_key = extra_key,
             .m_actions = extra.m_surface->renderSecondaryWindow(
@@ -327,7 +327,7 @@ void AppSession::shutdownSubsystems()
     m_main_host.destroy();
 }
 
-void AppSession::queueWorkspaceCommand(PendingWorkspaceCommand::Kind kind, std::string_view arg)
+void AppSession::queueWorkspaceCommand(PendingWorkspaceCommand::EKind kind, std::string_view arg)
 {
     {
         std::scoped_lock lock {m_workspace_cmd_mutex};
@@ -354,9 +354,9 @@ void AppSession::executeWorkspaceCommand(const PendingWorkspaceCommand & cmd)
     const WindowKey main_key = m_main_host.getKey();
     const auto & [kind, arg] = cmd;
     switch (kind) {
-        case PendingWorkspaceCommand::Kind::eSplit: {
-            SplitAxis axis = SplitAxis::eHorizontal;
-            if (arg == "down" or arg == "v") { axis = SplitAxis::eVertical; }
+        case PendingWorkspaceCommand::EKind::Split: {
+            ESplitAxis axis = ESplitAxis::Horizontal;
+            if (arg == "down" or arg == "v") { axis = ESplitAxis::Vertical; }
             const TerminalTabId tab_id = m_terminal_workspace.getActiveTab(main_key);
             const TerminalPaneId pane_id = m_terminal_workspace.getActivePane(main_key);
             if (const TerminalPaneId new_pane_id = m_terminal_workspace.splitPane(tab_id, pane_id, axis)) {
@@ -364,7 +364,7 @@ void AppSession::executeWorkspaceCommand(const PendingWorkspaceCommand & cmd)
                 m_main_host.m_surface->selectTerminalTab(tab_id, new_pane_id);
             }
         } break;
-        case PendingWorkspaceCommand::Kind::eTab: {
+        case PendingWorkspaceCommand::EKind::Tab: {
             if (arg == "dup") {
                 const auto [tab_id, pane_id] = m_terminal_workspace.duplicateTab(main_key, m_terminal_workspace.getActiveTab(main_key));
                 this->selectTabOnWindow(main_key, tab_id, pane_id);
@@ -377,7 +377,7 @@ void AppSession::executeWorkspaceCommand(const PendingWorkspaceCommand & cmd)
                 this->selectTabOnWindow(main_key, tab_id, pane_id);
             }
         } break;
-        case PendingWorkspaceCommand::Kind::eWindow: {
+        case PendingWorkspaceCommand::EKind::Window: {
             if (arg == "close") {
                 if (not m_extra_windows.empty()) { this->closeExtraWindow(m_extra_windows.back().getKey()); }
                 return;
@@ -554,7 +554,7 @@ void AppSession::toggleDetachedConsole()
     }
     win::WindowOptions options;
     options.setTitle("lcf::console_app (Detached Console)").setLogicalSize({840u, 560u});
-    if (m_config.m_smoke_mode and not m_config.m_visible_smoke) { options.addFlags(win::WindowFlags::eHidden); }
+    if (m_config.m_smoke_mode and not m_config.m_visible_smoke) { options.addFlags(win::EWindowFlags::Hidden); }
     m_detached_host = WindowHost::create(m_display, options);
 }
 
@@ -564,7 +564,7 @@ WindowKey AppSession::duplicateTerminalWindow(std::string_view cwd_override, boo
     win::WindowOptions options;
     options.setTitle(std::format("lcf::console_app (Terminal Window #{})", window_number))
         .setLogicalSize({880u, 540u});
-    if (hidden) { options.addFlags(win::WindowFlags::eHidden); }
+    if (hidden) { options.addFlags(win::EWindowFlags::Hidden); }
     WindowHost host = WindowHost::create(m_display, options);
     if (not host.isValid()) {
         log::warn("Failed to create duplicated terminal window.");
@@ -631,19 +631,19 @@ void AppSession::handleWindowEvent(WindowHost & host, const win::Event & event, 
 
 void AppSession::handleWindowKeyPressed(WindowHost & host, const win::KeyPressedEvent & key_ev, EventBatchEffects & effects)
 {
-    const win::KeyModifierFlags mods = key_ev.getModifiers();
-    const bool ctrl = win::utils::has_flags(mods, win::KeyModifierFlags::eControl);
-    const bool shift = win::utils::has_flags(mods, win::KeyModifierFlags::eShift);
+    const win::EKeyModifierFlags mods = key_ev.getModifiers();
+    const bool ctrl = win::utils::has_flags(mods, win::EKeyModifierFlags::Control);
+    const bool shift = win::utils::has_flags(mods, win::EKeyModifierFlags::Shift);
     const bool is_main = (&host == &m_main_host);
     const bool is_detached = (&host == &m_detached_host);
 
     switch (key_ev.getKey()) {
-        case win::KeyCode::eF11: {
-            win::WindowMode mode = win::WindowMode::eFullscreen;
-            if (host.m_window.getStateSnapshot().isFullscreen()) { mode = win::WindowMode::eWindowed; }
+        case win::EKeyCode::F11: {
+            win::EWindowMode mode = win::EWindowMode::Fullscreen;
+            if (host.m_window.getStateSnapshot().isFullscreen()) { mode = win::EWindowMode::Windowed; }
             host.m_window.setMode(mode);
         } break;
-        case win::KeyCode::eGrave: {
+        case win::EKeyCode::Grave: {
             if (is_main and (ctrl or not m_main_host.m_surface->wantsTextInput())) {
                 m_show_overlay_console = not m_show_overlay_console;
             }
@@ -656,29 +656,29 @@ void AppSession::handleWindowKeyPressed(WindowHost & host, const win::KeyPressed
     }
 }
 
-void AppSession::handleWorkspaceShortcut(WindowHost & host, win::KeyCode key, EventBatchEffects & effects)
+void AppSession::handleWorkspaceShortcut(WindowHost & host, win::EKeyCode key, EventBatchEffects & effects)
 {
     const WindowKey win_key = host.getKey();
     const TerminalTabId tab_id = m_terminal_workspace.getActiveTab(win_key);
     const TerminalPaneId pane_id = m_terminal_workspace.getActivePane(win_key);
     switch (key) {
-        case win::KeyCode::eD:
-        case win::KeyCode::eE: {
-            SplitAxis axis = SplitAxis::eHorizontal;
-            if (key == win::KeyCode::eE) { axis = SplitAxis::eVertical; }
+        case win::EKeyCode::D:
+        case win::EKeyCode::E: {
+            ESplitAxis axis = ESplitAxis::Horizontal;
+            if (key == win::EKeyCode::E) { axis = ESplitAxis::Vertical; }
             if (const TerminalPaneId new_id = m_terminal_workspace.splitPane(tab_id, pane_id, axis)) {
                 host.m_surface->selectTerminalTab(tab_id, new_id);
             }
         } break;
-        case win::KeyCode::eT: {
+        case win::EKeyCode::T: {
             const auto [new_tab_id, new_pane_id] = m_terminal_workspace.createTab(win_key, {}, false);
             if (new_tab_id != 0u) { host.m_surface->selectTerminalTab(new_tab_id, new_pane_id); }
         } break;
-        case win::KeyCode::eN: {
+        case win::EKeyCode::N: {
             // Defer creation until after the event loop so m_extra_windows reallocation cannot invalidate host references.
             effects.m_duplicate_windows_from.push_back(win_key);
         } break;
-        case win::KeyCode::eW: {
+        case win::EKeyCode::W: {
             (void)m_terminal_workspace.closePane(win_key, tab_id, pane_id);
             if (&host != &m_main_host and m_terminal_workspace.getActiveTab(win_key) == 0u) {
                 effects.m_extra_to_close.push_back(win_key);

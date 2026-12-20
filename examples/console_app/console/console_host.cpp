@@ -12,24 +12,24 @@ std::expected<void, std::error_code> ConsoleHost::init(const ConsoleHostOptions 
 
     con::ConsoleOptions console_options {};
     if (options.m_compact) { console_options = con::ConsoleOptions::make_compact(); }
-    if (options.m_redirect_streams != con::StandardStreamFlags::eNone) {
+    if (options.m_redirect_streams != con::EStandardStreamFlags::None) {
         console_options.addRedirectStreams(options.m_redirect_streams);
     }
-    if (options.m_flags != con::ConsoleFlags::eNone) {
+    if (options.m_flags != con::EConsoleFlags::None) {
         console_options.addFlags(options.m_flags);
     }
     if (options.m_output_wake_target) {
-        console_options.setWakeTarget(con::WakeTargetKind::eOutput, options.m_output_wake_target);
+        console_options.setWakeTarget(con::EWakeTargetKind::Output, options.m_output_wake_target);
     }
     if (options.m_input_wake_target) {
-        console_options.setWakeTarget(con::WakeTargetKind::eInput, options.m_input_wake_target);
+        console_options.setWakeTarget(con::EWakeTargetKind::Input, options.m_input_wake_target);
     }
 
     auto expected_console = con::make_console(console_options);
     if (not expected_console) { return std::unexpected(expected_console.error()); }
     m_console = std::move(*expected_console);
 
-    if (options.m_start_io_thread and options.m_redirect_streams != con::StandardStreamFlags::eNone) {
+    if (options.m_start_io_thread and options.m_redirect_streams != con::EStandardStreamFlags::None) {
         m_io_thread = std::thread([this] {
             while (not m_console.isStopRequested()) {
                 m_console.drainReadyIo();

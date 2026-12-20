@@ -44,7 +44,7 @@ public:
 
     std::string copyWorkingDirectory() const;
     lcf::vterm::ScreenBufferCapacity getScreenBufferCapacity() const noexcept;
-    std::expected<lcf::vterm::ReadStatus, std::error_code> readScreen(
+    std::expected<lcf::vterm::EReadStatus, std::error_code> readScreen(
         lcf::vterm::ScreenBuffer & target, std::size_t scroll_offset = 0u) const noexcept;
     explicit operator bool() const noexcept { return static_cast<bool>(m_vterm); }
 private:

@@ -486,8 +486,8 @@ std::shared_ptr<ConsoleNode> ConsoleTree::createChildNode(std::string_view inher
     if (not inherited_cwd.empty()) { (void)node->m_workspace.changeWorkingDirectory(inherited_cwd); }
 
     ConsoleHostOptions child_options {
-        .m_redirect_streams = con::StandardStreamFlags::eNone,
-        .m_flags = con::ConsoleFlags::eNoHostOutput | con::ConsoleFlags::eNoHostInput,
+        .m_redirect_streams = con::EStandardStreamFlags::None,
+        .m_flags = con::EConsoleFlags::NoHostOutput | con::EConsoleFlags::NoHostInput,
         .m_output_wake_target = m_options.m_output_wake_target,
         .m_input_wake_target = m_options.m_input_wake_target,
         .m_compact = true,
@@ -529,7 +529,7 @@ void ConsoleTree::attachNodeCallbacks(ConsoleNode & node, bool mirror_to_ancesto
     }
 
     if (mirror_to_ancestors) {
-        console.setOutputCallback([this, node_id](con::StreamKind kind, std::string_view text, bool is_line) {
+        console.setOutputCallback([this, node_id](con::EStreamKind kind, std::string_view text, bool is_line) {
             this->forwardOutputToAncestors(node_id, kind, text, is_line);
         });
     } else {
@@ -537,7 +537,7 @@ void ConsoleTree::attachNodeCallbacks(ConsoleNode & node, bool mirror_to_ancesto
     }
 }
 
-void ConsoleTree::forwardOutputToAncestors(ConsoleNodeId source_id, con::StreamKind kind, std::string_view text, bool is_line)
+void ConsoleTree::forwardOutputToAncestors(ConsoleNodeId source_id, con::EStreamKind kind, std::string_view text, bool is_line)
 {
     ScopedMirrorGuard guard;
     if (not guard.m_active or text.empty()) { return; }

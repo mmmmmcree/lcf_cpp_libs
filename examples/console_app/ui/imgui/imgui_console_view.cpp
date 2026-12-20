@@ -39,7 +39,7 @@ constexpr char ascii_to_lower(char ch) noexcept
     return static_cast<char>(ch + static_cast<int>(ch >= 'A' and ch <= 'Z') * ('a' - 'A'));
 }
 
-constexpr con::Rgb stream_fallback_rgb(con::StreamKind stream_kind) noexcept
+constexpr con::Rgb stream_fallback_rgb(con::EStreamKind stream_kind) noexcept
 {
     constexpr std::array<con::Rgb, 4> k_fallbacks {{
         {224u, 228u, 234u},
@@ -50,7 +50,7 @@ constexpr con::Rgb stream_fallback_rgb(con::StreamKind stream_kind) noexcept
     return k_fallbacks[std::to_underlying(stream_kind)];
 }
 
-ImVec4 resolve_segment_color(const con::TextSegment & segment, con::StreamKind stream_kind) noexcept
+ImVec4 resolve_segment_color(const con::TextSegment & segment, con::EStreamKind stream_kind) noexcept
 {
     const con::Rgb rgb = con::utils::resolve_rgb(segment.getStyle().getForeground(), stream_fallback_rgb(stream_kind));
     float alpha = k_opaque_alpha;
@@ -67,7 +67,7 @@ bool contains_case_insensitive(std::string_view haystack, std::string_view needl
     return stdr::contains_subrange(haystack, needle, {}, ascii_to_lower, ascii_to_lower);
 }
 
-void draw_text_segment(const con::TextSegment & segment, con::StreamKind stream_kind)
+void draw_text_segment(const con::TextSegment & segment, con::EStreamKind stream_kind)
 {
     ImGui::PushStyleColor(ImGuiCol_Text, resolve_segment_color(segment, stream_kind));
     const std::string_view text = segment.getText();
@@ -245,7 +245,7 @@ void ImGuiConsoleView::drawToolbar(
     ImGui::EndDisabled();
     if (is_root) {
         ImGui::SameLine();
-        bool mirror_host = not con::utils::has_flags(snapshot.getFlags(), con::ConsoleFlags::eNoHostOutput);
+        bool mirror_host = not con::utils::has_flags(snapshot.getFlags(), con::EConsoleFlags::NoHostOutput);
         if (ImGui::Checkbox("Mirror", &mirror_host)) {
             node_action.m_input.m_mirror_host_output = mirror_host;
         }
@@ -569,7 +569,7 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
         console.setInputCursor(static_cast<std::size_t>(data.CursorPos));
         if (m_pending_clear_input) {
             m_pending_clear_input = false;
-            console.applyAction(con::EditAction::eClear);
+            console.applyAction(con::EEditAction::Clear);
             sync_console_to_imgui(data, console);
             m_completion = {};
             m_selected_candidate_index = 0u;
@@ -623,8 +623,8 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
             m_candidate_selected_by_key = true;
             return 0;
         }
-        con::EditAction action = con::EditAction::eHistoryNext;
-        if (data.EventKey == ImGuiKey_UpArrow) { action = con::EditAction::eHistoryPrev; }
+        con::EEditAction action = con::EEditAction::HistoryNext;
+        if (data.EventKey == ImGuiKey_UpArrow) { action = con::EEditAction::HistoryPrev; }
         console.applyAction(action);
         sync_console_to_imgui(data, console);
         m_cursor_at_end = (data.CursorPos == data.BufTextLen);

@@ -454,7 +454,7 @@
       <code>AppSession::run()</code>（<code>app/app_session.cpp:192-236</code>）支持多 OS 窗口渲染（主窗口 + 分离 Console + N 个复制终端窗口）。
       每帧仅对<strong>最后一个可渲染窗口</strong>开启 VSync（DX11 <code>Present(1, 0)</code> / OpenGL <code>swap_interval(1)</code>），其余窗口立即呈现（<code>0</code>），避免多窗口 <code>60/N</code> 串行降帧；
       当全部窗口最小化或不可渲染（<code>not paced_by_vsync</code>）时，主循环阻塞在 <code>m_display.waitUntil(now + 16ms)</code> 而非空转。
-      同时全部后台生产者（<code>ConsoleTree</code> 各节点 <code>eOutput</code>、<code>ConsolePtyPipeline</code>、<code>TerminalEmulator::eScreen</code>、<code>TerminalPipeline</code> 生命周期与缓存元数据变更、<code>InputRouter</code> 的 <code>/cd</code> / <code>/quit</code> / <code>/split</code> / <code>/tab</code> / <code>/window</code>）均已接入 <code>m_display.wake()</code>。
+      同时全部后台生产者（<code>ConsoleTree</code> 各节点 <code>Output</code>、<code>ConsolePtyPipeline</code>、<code>TerminalEmulator::Screen</code>、<code>TerminalPipeline</code> 生命周期与缓存元数据变更、<code>InputRouter</code> 的 <code>/cd</code> / <code>/quit</code> / <code>/split</code> / <code>/tab</code> / <code>/window</code>）均已接入 <code>m_display.wake()</code>。
       其余 3 条后台线程（仅 root 启动的 Console I/O、无状态 CLI、以及复用的单线程 <code>PtyPollerHost</code>）全部是零忙等阻塞循环。
     </div>
   </div>
@@ -519,7 +519,7 @@
           <g class="edge-group" data-edge="ui_to_input_hub" data-from="ui" data-to="hub_input">
             <path id="path-ui_to_input_hub" class="edge-path" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"
               d="M 555 128 C 600 148, 628 164, 642 190"/>
-            <text class="edge-label" x="622" y="156" fill="#67e8f9">eSubmit -&gt; eInput.wake()</text>
+            <text class="edge-label" x="622" y="156" fill="#67e8f9">Submit -&gt; Input.wake()</text>
           </g>
 
           <!-- hub_input -> cli -->
@@ -540,7 +540,7 @@
           <g class="edge-group" data-edge="console_to_display" data-from="console_io" data-to="hub_display">
             <path id="path-console_to_display" class="edge-path" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"
               d="M 155 196 L 155 128"/>
-            <text class="edge-label" x="148" y="162" text-anchor="end" fill="#67e8f9">eOutput.wake()</text>
+            <text class="edge-label" x="148" y="162" text-anchor="end" fill="#67e8f9">Output.wake()</text>
           </g>
 
           <!-- cli -> console_io -->
@@ -589,7 +589,7 @@
           <g class="edge-group" data-edge="endpoints_to_display" data-from="pty_endpoints" data-to="hub_display">
             <path id="path-endpoints_to_display" class="edge-path" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"
               d="M 656 366 C 530 296, 320 202, 232 128"/>
-            <text class="edge-label" x="430" y="192" text-anchor="middle" fill="#67e8f9">eScreen / eOutput / metadata wake</text>
+            <text class="edge-label" x="430" y="192" text-anchor="middle" fill="#67e8f9">Screen / Output / metadata wake</text>
           </g>
 
           <!-- cli -> hub_display -->
@@ -807,25 +807,25 @@ if (vsync) { sync_interval = 1u; }
       <tbody>
         <tr>
           <td><span class="cite">app/app_session.cpp:112</span><br><span class="cite">app/console_tree.cpp:125,491</span></td>
-          <td><code>ConsoleTree</code> 所有节点 / <code>WakeTargetKind::eOutput</code></td>
+          <td><code>ConsoleTree</code> 所有节点 / <code>EWakeTargetKind::Output</code></td>
           <td><span class="tag tag-cyan">m_display</span></td>
-          <td>root 或任意裂变子 Console 执行 <code>write()</code>、镜像输出、<code>clear(eOutput)</code> 或 <code>setInputPrompt()</code></td>
+          <td>root 或任意裂变子 Console 执行 <code>write()</code>、镜像输出、<code>clear(Output)</code> 或 <code>setInputPrompt()</code></td>
         </tr>
         <tr>
           <td><span class="cite">app/app_session.cpp:113</span><br><span class="cite">app/console_tree.cpp:126,492</span></td>
-          <td><code>ConsoleTree</code> 所有节点 / <code>WakeTargetKind::eInput</code></td>
+          <td><code>ConsoleTree</code> 所有节点 / <code>EWakeTargetKind::Input</code></td>
           <td><span class="tag tag-cyan">m_cli_wake_signal</span></td>
-          <td>任意 Console 节点执行 <code>applyAction(eSubmit)</code> 后唤醒单条 <code>cli_thread</code></td>
+          <td>任意 Console 节点执行 <code>applyAction(Submit)</code> 后唤醒单条 <code>cli_thread</code></td>
         </tr>
         <tr>
           <td><span class="cite">app/app_session.cpp:114</span><br><span class="cite">app/console_tree.cpp:135,501</span></td>
           <td><code>ConsolePtyPipeline</code> &rarr; <code>PtyProcess::m_wake_target</code></td>
           <td><span class="tag tag-cyan">m_display</span></td>
-          <td>1D PTY 启停/失败/exit（输出同时经 <code>Console::eOutput</code>）</td>
+          <td>1D PTY 启停/失败/exit（输出同时经 <code>Console::Output</code>）</td>
         </tr>
         <tr>
           <td><span class="cite">app/app_session.cpp:126</span><br><span class="cite">vterm/terminal_emulator.cpp:28</span></td>
-          <td><code>TerminalWorkspace</code> &rarr; <code>TerminalEmulator</code> (<code>eScreen</code>)</td>
+          <td><code>TerminalWorkspace</code> &rarr; <code>TerminalEmulator</code> (<code>Screen</code>)</td>
           <td><span class="tag tag-cyan">m_display</span></td>
           <td>任意 pane / tab / 窗口的 <code>VirtualTerminal</code> 画面更新或 <code>resizeAndFeed()</code> 完成</td>
         </tr>
@@ -933,7 +933,7 @@ if (vsync) { sync_interval = 1u; }
       title: "win::Display (唤醒枢纽 1)",
       tag: "WAKE HUB",
       wait: "m_display.waitUntil(now + 16ms)（仅在全部窗口最小化或不可渲染时阻塞；正常渲染帧由最后一个窗口 VSync 节奏驱动）",
-      wake: "ConsoleTree 所有节点 eOutput、ConsolePtyPipeline、TerminalEmulator::eScreen、TerminalPipeline 生命周期与缓存元数据变更、InputRouter(/cd, /split, /tab, /window, /quit)",
+      wake: "ConsoleTree 所有节点 Output、ConsolePtyPipeline、TerminalEmulator::Screen、TerminalPipeline 生命周期与缓存元数据变更、InputRouter(/cd, /split, /tab, /window, /quit)",
       os: "Win32: HWND_MESSAGE + PostMessageW + MsgWaitForMultipleObjectsEx(MWMO_INPUTAVAILABLE)\nLinux: Wayland/XCB poll() + eventfd",
       file: "window/src/platform/win32/win32_display.cpp:140-250",
       code: `void wake(PlatformDisplayStorage & storage) noexcept {\n  if (HWND h = display_of(storage).m_wake_hwnd.load(acquire))\n    PostMessageW(h, k_wm_app_wake, 0, 0);\n}`
@@ -942,7 +942,7 @@ if (vsync) { sync_interval = 1u; }
       title: "Thread 1 — Main / UI 线程 (多窗口)",
       tag: "UI THREAD",
       wait: "正常帧仅最后一个可渲染窗口启用 VSync (Present(1, 0) / swap_interval(1))；其余窗口立即呈现 (0)；全最小化时调用 m_display.waitUntil(now + 16ms)。",
-      wake: "提交命令触发 eInput -> m_cli_wake_signal；创建/销毁端点经 m_op_cv 同步；resize/stop/spawn 调用 m_poller.wake()。",
+      wake: "提交命令触发 Input -> m_cli_wake_signal；创建/销毁端点经 m_op_cv 同步；resize/stop/spawn 调用 m_poller.wake()。",
       os: "主线程独占 OS 消息队列与所有窗口句柄（Main / Detached / Extra）；退出时负责按安全顺序 join CLI 与 shutdownSubsystems()。",
       file: "app/app_session.cpp:192-243",
       code: `while (m_running.load(std::memory_order_acquire)) {\n  this->processWindowEvents();\n  this->drainPendingWorkspaceCommands();\n  bool paced_by_vsync = false;\n  // renderFrame(..., /*allow_vsync=*/true, &paced_by_vsync)\n  if (not paced_by_vsync) {\n    (void)m_display.waitUntil(clock::now() + 16ms);\n  }\n}`
@@ -960,7 +960,7 @@ if (vsync) { sync_interval = 1u; }
       title: "WakeSignal (唤醒枢纽 2)",
       tag: "WAKE HUB",
       wait: "被 cli_thread 调用 m_cli_wake_signal.wait()",
-      wake: "UI 线程对 ConsoleTree 任意节点调用 applyAction(eSubmit) 后，经 WakeTargetKind::eInput 调用 wake()",
+      wake: "UI 线程对 ConsoleTree 任意节点调用 applyAction(Submit) 后，经 EWakeTargetKind::Input 调用 wake()",
       os: "纯 C++20 std::atomic<bool>::wait / notify_one（零 mutex、零堆分配）",
       file: "app/app_session.h:33-49",
       code: `struct WakeSignal {\n  void wake() noexcept {\n    m_notified.store(true, std::memory_order_release);\n    m_notified.notify_one();\n  }\n  void wait() noexcept {\n    while (not m_notified.exchange(false, std::memory_order_acq_rel))\n      m_notified.wait(false, std::memory_order_acquire);\n  }\n  std::atomic<bool> m_notified {false};\n};`
@@ -969,7 +969,7 @@ if (vsync) { sync_interval = 1u; }
       title: "Thread 3 — CLI 线程 (无状态路由)",
       tag: "WORKER THREAD",
       wait: "排空 m_console_tree.collectSubmittedLines() 后阻塞在 m_cli_wake_signal.wait()",
-      wake: "1. 任意 Console 节点的 eInput（回车 / Send）\n2. 主线程退出时置 m_running = false; m_cli_wake_signal.wake();",
+      wake: "1. 任意 Console 节点的 Input（回车 / Send）\n2. 主线程退出时置 m_running = false; m_cli_wake_signal.wake();",
       os: "C++20 原子等待；InputRouter 解析 [0, 1] / [*] 递归地址后无状态调用 CommandEngine::parseLine()。",
       file: "app/app_session.cpp:196-205",
       code: `while (m_running.load(std::memory_order_acquire)) {\n  for (const auto & [node_id, line] : m_console_tree.collectSubmittedLines()) {\n    if (not m_input_router.executeLine(node_id, line)) { return; }\n  }\n  if (not m_running.load(std::memory_order_acquire)) { break; }\n  m_cli_wake_signal.wait();\n}`
@@ -990,7 +990,7 @@ if (vsync) { sync_interval = 1u; }
       wake: "PtyPollerHost::ioThreadMain() 执行 processControlOps() 完成 add/remove 后置 done 并 notify_all()",
       os: "std::mutex m_control_mutex + std::condition_variable m_op_cv，确保 m_endpoints 与 m_poller 仅在 Thread 4 修改。",
       file: "pty/pty_poller_host.cpp:60-97,141-177",
-      code: `m_pending_ops.push_back(ControlOp{Kind::eRegister, &ep, &done, &res});\nm_poller.wake();\nm_op_cv.wait(lock, [&done] { return done; });`
+      code: `m_pending_ops.push_back(ControlOp{EKind::Register, &ep, &done, &res});\nm_poller.wake();\nm_op_cv.wait(lock, [&done] { return done; });`
     },
     pty_endpoints: {
       title: "N × PtyProcess 端点 (零独立线程)",
@@ -1022,17 +1022,17 @@ if (vsync) { sync_interval = 1u; }
   };
 
   const EDGES = {
-    ui_to_input_hub: { title: "UI -> m_cli_wake_signal (eInput)", desc: "ImGuiConsoleView::draw() 发出 TargetedConsoleAction::m_input.m_submit_line；AppSession 在 apply_single_console_input() 中调用 setInputText() + applyAction(eSubmit)，由 ConsoleImpl 在锁外触发 WakeTargetKind::eInput。", file: "app/app_session.cpp:30-44, console/src/internal/ConsoleImpl.cpp" },
+    ui_to_input_hub: { title: "UI -> m_cli_wake_signal (Input)", desc: "ImGuiConsoleView::draw() 发出 TargetedConsoleAction::m_input.m_submit_line；AppSession 在 apply_single_console_input() 中调用 setInputText() + applyAction(Submit)，由 ConsoleImpl 在锁外触发 EWakeTargetKind::Input。", file: "app/app_session.cpp:30-44, console/src/internal/ConsoleImpl.cpp" },
     input_hub_to_cli: { title: "m_cli_wake_signal -> cli_thread", desc: "m_notified.store(true, release) + notify_one() 唤醒阻塞在 m_cli_wake_signal.wait() 的单条 CLI 线程。", file: "app/app_session.h:35-46" },
     display_hub_to_ui: { title: "win::Display -> Main/UI", desc: "PostMessageW(k_wm_app_wake) 或 eventfd 写入；在全部最小化时唤醒 waitUntil(+16ms)，或在模态拖拽循环下及时送达。", file: "window/src/platform/win32/win32_display.cpp:246-250" },
-    console_to_display: { title: "ConsoleTree -> win::Display (eOutput)", desc: "root 或任意子 Console 更新 m_revision 后触发 WakeTargetKind::eOutput -> m_display.wake()。", file: "app/console_tree.cpp:125,491" },
+    console_to_display: { title: "ConsoleTree -> win::Display (Output)", desc: "root 或任意子 Console 更新 m_revision 后触发 EWakeTargetKind::Output -> m_display.wake()。", file: "app/console_tree.cpp:125,491" },
     cli_to_console_pipe: { title: "cli_thread -> 子节点写入 / root stdout 管道", desc: "路由到子 Console 时直接写入并由 ScopedMirrorGuard 递归镜像到祖先；root 输出经 log::info / std::cout 管道唤醒 Thread 2。", file: "app/console_tree.cpp:531-559" },
     cli_to_poller: { title: "cli_thread -> PtyPollerHost (m_poller.wake)", desc: "执行 /run、!cmd、/attach、/detach 时写入对应节点的 PendingRequest 并调用 m_poller.wake()。", file: "pty/pty_process.cpp:62-83,373" },
     ui_to_poller_ctrl: { title: "UI -> m_op_cv (register / unregister)", desc: "分屏、新建 tab、关闭 pane 或裂变子 Console 时向 m_pending_ops 入队并等待 Thread 4 完成注册/注销。", file: "pty/pty_poller_host.cpp:60-97" },
     poller_ctrl_to_poller: { title: "m_op_cv -> PtyPollerHost", desc: "ioThreadMain() 开头执行 processControlOps()，完成 m_poller.add/remove 并通知等待方。", file: "pty/pty_poller_host.cpp:103,141-177" },
     ui_to_poller: { title: "UI -> PtyPollerHost (resize / wake)", desc: "ImGuiTerminalView 首帧测量及防抖缩放发出 TerminalInputActions::m_resize，TerminalPipeline 调用 m_pty.resize() 唤醒 Thread 4。", file: "app/terminal_pipeline.cpp:123-136" },
     poller_to_endpoints: { title: "PtyPollerHost -> N × PtyProcess", desc: "Thread 4 单循环遍历所有端点执行 drainOutputOnIoThread() 与 checkTimersOnIoThread(now)。", file: "pty/pty_poller_host.cpp:111-119" },
-    endpoints_to_display: { title: "PtyProcess -> win::Display", desc: "feed()/resizeAndFeed() 触发 vterm::eScreen；1D 输出经 eOutput；启停、exit、settle 与缓存 PID/CWD 变更调用 notifyWakeTarget()。", file: "pty/pty_process.cpp:237-295, app/terminal_pipeline.cpp:49-72" },
+    endpoints_to_display: { title: "PtyProcess -> win::Display", desc: "feed()/resizeAndFeed() 触发 vterm::Screen；1D 输出经 Output；启停、exit、settle 与缓存 PID/CWD 变更调用 notifyWakeTarget()。", file: "pty/pty_process.cpp:237-295, app/terminal_pipeline.cpp:49-72" },
     cli_to_display: { title: "cli_thread -> win::Display (/cd /split /tab /window /quit)", desc: "InputRouter 在 CLI 线程投递 queueWorkspaceCommand()、修改 cwd 或置退出标志后调用 m_display.wake()。", file: "app/app_session.cpp:130-146,330-337" },
     os_stdio_to_console: { title: "OS 重定向管道 -> Thread 2", desc: "任意线程向 std::cout / std::cerr 写入都会直接唤醒 root ConsoleHost::m_io_thread。", file: "console/console_host.cpp:32-38" },
     os_to_poller: { title: "OS ready events -> Thread 4", desc: "任一被复用 PTY 管道可读或进程退出，立即唤醒 lcf::pty::PtyPoller::wait() / waitUntil()。", file: "pty/src/internal/PtyPollerImpl.cpp:203-259" },
@@ -1045,21 +1045,21 @@ if (vsync) { sync_interval = 1u; }
     route: {
       name: "场景 1：递归路由 [0, 1]/log info hi",
       steps: [
-        { edge: "ui_to_input_hub", src: "ui", dst: "hub_input", label: "提交路由命令", desc: "用户在 root Console 输入 [0, 1]/log info hi，UI 仅发出 TargetedConsoleAction；AppSession 调用 applyAction(eSubmit)，触发 eInput -> m_cli_wake_signal.wake()。" },
+        { edge: "ui_to_input_hub", src: "ui", dst: "hub_input", label: "提交路由命令", desc: "用户在 root Console 输入 [0, 1]/log info hi，UI 仅发出 TargetedConsoleAction；AppSession 调用 applyAction(Submit)，触发 Input -> m_cli_wake_signal.wake()。" },
         { edge: "input_hub_to_cli", src: "hub_input", dst: "cli", label: "唤醒 CLI", desc: "单条 cli_thread 从 wait() 返回，调用 collectSubmittedLines() 弹出目标 node_id 与命令文本。" },
         { edge: "cli_to_console_pipe", src: "cli", dst: "console_io", label: "路由执行 + 镜像", desc: "ConsoleTree 解析 [0, 1] 指向子 Console 并执行 /log；输出通过 ScopedMirrorGuard 向上镜像到 [0] 与 [root]，root 的 log::info 同时经 stdout 管道唤醒 Thread 2。" },
-        { edge: "console_to_display", src: "console_io", dst: "hub_display", label: "eOutput wake", desc: "各节点 Console::write() / root drainReadyIo() 递增 revision 后触发 eOutput -> m_display.wake()。" },
+        { edge: "console_to_display", src: "console_io", dst: "hub_display", label: "Output wake", desc: "各节点 Console::write() / root drainReadyIo() 递增 revision 后触发 Output -> m_display.wake()。" },
         { edge: "display_hub_to_ui", src: "hub_display", dst: "ui", label: "无锁快照渲染", desc: "主线程通过 snapshotRenderView() pin 住节点后解锁，各视图按 revision 读取更新并渲染。" }
       ]
     },
     split: {
       name: "场景 2：命令分屏 /split right",
       steps: [
-        { edge: "ui_to_input_hub", src: "ui", dst: "hub_input", label: "提交 /split right", desc: "UI 发出 m_submit_line，经 eInput 唤醒 m_cli_wake_signal。" },
+        { edge: "ui_to_input_hub", src: "ui", dst: "hub_input", label: "提交 /split right", desc: "UI 发出 m_submit_line，经 Input 唤醒 m_cli_wake_signal。" },
         { edge: "input_hub_to_cli", src: "hub_input", dst: "cli", label: "唤醒 CLI", desc: "cli_thread 解析 /split right，不直接操作窗口或 UI 对象。" },
-        { edge: "cli_to_display", src: "cli", dst: "hub_display", label: "入队并唤醒主线程", desc: "InputRouter 调用 queueWorkspaceCommand(eSplit, \"right\")，在 m_workspace_cmd_mutex 下入队并触发 m_display.wake()。" },
+        { edge: "cli_to_display", src: "cli", dst: "hub_display", label: "入队并唤醒主线程", desc: "InputRouter 调用 queueWorkspaceCommand(Split, \"right\")，在 m_workspace_cmd_mutex 下入队并触发 m_display.wake()。" },
         { edge: "display_hub_to_ui", src: "hub_display", dst: "ui", label: "主线程消费命令", desc: "主线程在下一帧 drainPendingWorkspaceCommands() 中调用 TerminalWorkspace::splitPane()，并设置 m_initial_cwd（暂不启动 shell）。" },
-        { edge: "ui_to_poller_ctrl", src: "ui", dst: "poller_ctrl", label: "注册新端点", desc: "新 PtyProcess 调用 PtyPollerHost::registerEndpoint() 入队 eRegister 并等待 m_op_cv。" },
+        { edge: "ui_to_poller_ctrl", src: "ui", dst: "poller_ctrl", label: "注册新端点", desc: "新 PtyProcess 调用 PtyPollerHost::registerEndpoint() 入队 Register 并等待 m_op_cv。" },
         { edge: "poller_ctrl_to_poller", src: "poller_ctrl", dst: "pty_poller", label: "加入复用集合", desc: "Thread 4 调用 m_poller.add() 并 notify_all()，全局线程数依然维持 4 条。" },
         { edge: "ui_to_poller", src: "ui", dst: "pty_poller", label: "首帧延迟启动", desc: "首帧 ImGuiTerminalView::draw() 测出真实分屏宽高后，同时发出 m_resize 与 m_start_default_shell，shell 直接按精确尺寸启动。" }
       ]
@@ -1071,7 +1071,7 @@ if (vsync) { sync_interval = 1u; }
         { edge: "poller_to_endpoints", src: "pty_poller", dst: "pty_endpoints", label: "启动 8ms settle", desc: "executeResize() 先排空旧尺寸输出批次，调用 ResizePseudoConsole，再置 m_pending_settle = now + 8ms。" },
         { edge: "os_to_endpoints", src: "os_ext", dst: "pty_endpoints", label: "暂存 ConPTY 重绘", desc: "ConPTY 约 +0.2ms 吐出新尺寸重绘字节（含提示符与光标定位）；因 m_pending_settle 生效，drainOutputOnIoThread() 只追加到 m_output_batch 而绝不提前 flush。" },
         { edge: "os_to_poller", src: "os_ext", dst: "pty_poller", label: "waitUntil 到期", desc: "Thread 4 阻塞至 nearest_deadline（8ms 后）返回。" },
-        { edge: "endpoints_to_display", src: "pty_endpoints", dst: "hub_display", label: "原子 resizeAndFeed", desc: "settlePendingResizeOnIoThread() 调用 VirtualTerminal::resizeAndFeed() 原子切换尺寸并喂入完整重绘批，随后回写 reply 并触发 eScreen + notifyWakeTarget()。" },
+        { edge: "endpoints_to_display", src: "pty_endpoints", dst: "hub_display", label: "原子 resizeAndFeed", desc: "settlePendingResizeOnIoThread() 调用 VirtualTerminal::resizeAndFeed() 原子切换尺寸并喂入完整重绘批，随后回写 reply 并触发 Screen + notifyWakeTarget()。" },
         { edge: "display_hub_to_ui", src: "hub_display", dst: "ui", label: "单帧对齐渲染", desc: "UI 读取一致的新尺寸 ScreenBuffer，光标与多行提示符严格对齐无错位。" }
       ]
     },

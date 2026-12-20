@@ -100,12 +100,12 @@ ResolvedCellColors resolve_cell_colors(const vt::TextStyle & style) noexcept
     };
 }
 
-vt::KeyModifierFlags current_key_mods(const ImGuiIO & io) noexcept
+vt::EKeyModifierFlags current_key_mods(const ImGuiIO & io) noexcept
 {
-    vt::KeyModifierFlags mods = vt::KeyModifierFlags::eNone;
-    if (io.KeyShift) { mods |= vt::KeyModifierFlags::eShift; }
-    if (io.KeyAlt) { mods |= vt::KeyModifierFlags::eAlt; }
-    if (io.KeyCtrl) { mods |= vt::KeyModifierFlags::eControl; }
+    vt::EKeyModifierFlags mods = vt::EKeyModifierFlags::None;
+    if (io.KeyShift) { mods |= vt::EKeyModifierFlags::Shift; }
+    if (io.KeyAlt) { mods |= vt::EKeyModifierFlags::Alt; }
+    if (io.KeyCtrl) { mods |= vt::EKeyModifierFlags::Control; }
     return mods;
 }
 
@@ -122,36 +122,36 @@ vt::GridPosition mouse_pos_to_cell(
 struct SpecialKeyMapping
 {
     ImGuiKey m_imgui_key;
-    vt::KeyCode m_vt_key;
+    vt::EKeyCode m_vt_key;
 };
 
 constexpr std::array<SpecialKeyMapping, 26> k_special_key_map {{
-    {ImGuiKey_Enter, vt::KeyCode::eEnter},
-    {ImGuiKey_KeypadEnter, vt::KeyCode::eEnter},
-    {ImGuiKey_Tab, vt::KeyCode::eTab},
-    {ImGuiKey_Backspace, vt::KeyCode::eBackspace},
-    {ImGuiKey_Escape, vt::KeyCode::eEscape},
-    {ImGuiKey_UpArrow, vt::KeyCode::eUp},
-    {ImGuiKey_DownArrow, vt::KeyCode::eDown},
-    {ImGuiKey_LeftArrow, vt::KeyCode::eLeft},
-    {ImGuiKey_RightArrow, vt::KeyCode::eRight},
-    {ImGuiKey_Home, vt::KeyCode::eHome},
-    {ImGuiKey_End, vt::KeyCode::eEnd},
-    {ImGuiKey_Insert, vt::KeyCode::eInsert},
-    {ImGuiKey_Delete, vt::KeyCode::eDelete},
-    {ImGuiKey_PageUp, vt::KeyCode::ePageUp},
-    {ImGuiKey_PageDown, vt::KeyCode::ePageDown},
-    {ImGuiKey_F1, vt::KeyCode::eF1},
-    {ImGuiKey_F2, vt::KeyCode::eF2},
-    {ImGuiKey_F3, vt::KeyCode::eF3},
-    {ImGuiKey_F4, vt::KeyCode::eF4},
-    {ImGuiKey_F5, vt::KeyCode::eF5},
-    {ImGuiKey_F6, vt::KeyCode::eF6},
-    {ImGuiKey_F7, vt::KeyCode::eF7},
-    {ImGuiKey_F8, vt::KeyCode::eF8},
-    {ImGuiKey_F9, vt::KeyCode::eF9},
-    {ImGuiKey_F10, vt::KeyCode::eF10},
-    {ImGuiKey_F12, vt::KeyCode::eF12},
+    {ImGuiKey_Enter, vt::EKeyCode::Enter},
+    {ImGuiKey_KeypadEnter, vt::EKeyCode::Enter},
+    {ImGuiKey_Tab, vt::EKeyCode::Tab},
+    {ImGuiKey_Backspace, vt::EKeyCode::Backspace},
+    {ImGuiKey_Escape, vt::EKeyCode::Escape},
+    {ImGuiKey_UpArrow, vt::EKeyCode::Up},
+    {ImGuiKey_DownArrow, vt::EKeyCode::Down},
+    {ImGuiKey_LeftArrow, vt::EKeyCode::Left},
+    {ImGuiKey_RightArrow, vt::EKeyCode::Right},
+    {ImGuiKey_Home, vt::EKeyCode::Home},
+    {ImGuiKey_End, vt::EKeyCode::End},
+    {ImGuiKey_Insert, vt::EKeyCode::Insert},
+    {ImGuiKey_Delete, vt::EKeyCode::Delete},
+    {ImGuiKey_PageUp, vt::EKeyCode::PageUp},
+    {ImGuiKey_PageDown, vt::EKeyCode::PageDown},
+    {ImGuiKey_F1, vt::EKeyCode::F1},
+    {ImGuiKey_F2, vt::EKeyCode::F2},
+    {ImGuiKey_F3, vt::EKeyCode::F3},
+    {ImGuiKey_F4, vt::EKeyCode::F4},
+    {ImGuiKey_F5, vt::EKeyCode::F5},
+    {ImGuiKey_F6, vt::EKeyCode::F6},
+    {ImGuiKey_F7, vt::EKeyCode::F7},
+    {ImGuiKey_F8, vt::EKeyCode::F8},
+    {ImGuiKey_F9, vt::EKeyCode::F9},
+    {ImGuiKey_F10, vt::EKeyCode::F10},
+    {ImGuiKey_F12, vt::EKeyCode::F12},
 }};
 
 struct ModCharMapping
@@ -179,13 +179,13 @@ constexpr std::array<ModCharMapping, 45> k_mod_char_map {{
 struct MouseButtonPair
 {
     ImGuiMouseButton m_imgui_button;
-    vt::MouseButton m_vt_button;
+    vt::EMouseButton m_vt_button;
 };
 
 constexpr std::array<MouseButtonPair, 3> k_mouse_buttons {{
-    {ImGuiMouseButton_Left, vt::MouseButton::eLeft},
-    {ImGuiMouseButton_Middle, vt::MouseButton::eMiddle},
-    {ImGuiMouseButton_Right, vt::MouseButton::eRight},
+    {ImGuiMouseButton_Left, vt::EMouseButton::Left},
+    {ImGuiMouseButton_Middle, vt::EMouseButton::Middle},
+    {ImGuiMouseButton_Right, vt::EMouseButton::Right},
 }};
 
 void draw_row_backgrounds(
@@ -427,7 +427,7 @@ void ImGuiTerminalView::drawToolbar(
         actions.m_split_pane = SplitPaneRequest {
             .m_tab_id = tab_id,
             .m_pane_id = pane_id,
-            .m_axis = SplitAxis::eHorizontal,
+            .m_axis = ESplitAxis::Horizontal,
         };
     }
     ImGui::SameLine();
@@ -435,7 +435,7 @@ void ImGuiTerminalView::drawToolbar(
         actions.m_split_pane = SplitPaneRequest {
             .m_tab_id = tab_id,
             .m_pane_id = pane_id,
-            .m_axis = SplitAxis::eVertical,
+            .m_axis = ESplitAxis::Vertical,
         };
     }
     ImGui::SameLine();
@@ -587,11 +587,11 @@ void ImGuiTerminalView::drawCursor(float origin_x, float origin_y, float cell_w,
         return;
     }
 
-    if (cursor.getShape() == vt::CursorShape::eUnderline) {
+    if (cursor.getShape() == vt::ECursorShape::Underline) {
         draw_list->AddRectFilled(ImVec2(x0, y1 - 2.0f), ImVec2(x1, y1), cursor_col);
         return;
     }
-    if (cursor.getShape() == vt::CursorShape::eBar) {
+    if (cursor.getShape() == vt::ECursorShape::Bar) {
         draw_list->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + 2.0f, y1), cursor_col);
         return;
     }
@@ -625,17 +625,17 @@ void ImGuiTerminalView::handleMouse(
 
     const vt::GridPosition cell = mouse_pos_to_cell(
         io.MousePos, origin_x, origin_y, cell_w, cell_h, m_screen.getRows(), m_screen.getCols());
-    const vt::KeyModifierFlags mods = current_key_mods(io);
+    const vt::EKeyModifierFlags mods = current_key_mods(io);
     const bool track_mouse = m_screen.isMouseTrackingEnabled() and not io.KeyShift;
     if (canvas_hovered and not track_mouse) { ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput); }
 
     if (canvas_hovered and io.MouseWheel != 0.0f) {
         const int steps = std::max(1, static_cast<int>(std::round(std::abs(io.MouseWheel))));
         if (track_mouse) {
-            vt::MouseButton wheel_btn = vt::MouseButton::eWheelDown;
-            if (io.MouseWheel > 0.0f) { wheel_btn = vt::MouseButton::eWheelUp; }
+            vt::EMouseButton wheel_btn = vt::EMouseButton::WheelDown;
+            if (io.MouseWheel > 0.0f) { wheel_btn = vt::EMouseButton::WheelUp; }
             for (int i = 0; i < steps; ++i) {
-                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::eWheel, wheel_btn, cell, mods});
+                terminal_actions.m_mouse_events.push_back({vt::EMouseEventKind::Wheel, wheel_btn, cell, mods});
             }
         } else {
             const std::size_t delta = static_cast<std::size_t>(steps) * k_wheel_scroll_lines;
@@ -654,19 +654,19 @@ void ImGuiTerminalView::handleMouse(
         for (const auto & [imgui_button, vt_button] : k_mouse_buttons) {
             if (canvas_hovered and ImGui::IsMouseClicked(imgui_button)) {
                 m_held_mouse_button = vt_button;
-                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::ePress, vt_button, cell, mods});
+                terminal_actions.m_mouse_events.push_back({vt::EMouseEventKind::Press, vt_button, cell, mods});
             }
             if (ImGui::IsMouseReleased(imgui_button) and m_held_mouse_button == vt_button) {
-                m_held_mouse_button = vt::MouseButton::eNone;
-                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::eRelease, vt_button, cell, mods});
+                m_held_mouse_button = vt::EMouseButton::None;
+                terminal_actions.m_mouse_events.push_back({vt::EMouseEventKind::Release, vt_button, cell, mods});
             }
         }
-        const bool want_move = m_held_mouse_button != vt::MouseButton::eNone
-            or (canvas_hovered and m_screen.getMouseMode() == vt::MouseTrackingMode::eAnyEvent);
+        const bool want_move = m_held_mouse_button != vt::EMouseButton::None
+            or (canvas_hovered and m_screen.getMouseMode() == vt::EMouseTrackingMode::AnyEvent);
         if (want_move and (not m_has_last_mouse_cell or cell != m_last_mouse_cell)) {
             m_last_mouse_cell = cell;
             m_has_last_mouse_cell = true;
-            terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::eMove, m_held_mouse_button, cell, mods});
+            terminal_actions.m_mouse_events.push_back({vt::EMouseEventKind::Move, m_held_mouse_button, cell, mods});
         }
         return;
     }
@@ -697,7 +697,7 @@ void ImGuiTerminalView::handleMouse(
 void ImGuiTerminalView::handleKeyboard(TerminalInputActions & terminal_actions)
 {
     const ImGuiIO & io = ImGui::GetIO();
-    const vt::KeyModifierFlags mods = current_key_mods(io);
+    const vt::EKeyModifierFlags mods = current_key_mods(io);
 
     if ((io.KeyCtrl and io.KeyShift and ImGui::IsKeyPressed(ImGuiKey_C, true))
         or (io.KeyCtrl and not io.KeyShift and ImGui::IsKeyPressed(ImGuiKey_Insert, true))) {
@@ -745,7 +745,7 @@ void ImGuiTerminalView::handleKeyboard(TerminalInputActions & terminal_actions)
     if (ctrl_or_alt_only) {
         for (const auto & [imgui_key, codepoint] : k_mod_char_map) {
             if (not ImGui::IsKeyPressed(imgui_key, true)) { continue; }
-            terminal_actions.m_keys.push_back({vt::KeyCode::eCharacter, codepoint, mods});
+            terminal_actions.m_keys.push_back({vt::EKeyCode::Character, codepoint, mods});
             sent_input = true;
         }
     }

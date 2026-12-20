@@ -56,7 +56,7 @@ private:
     std::optional<lcf::vterm::GridPosition> m_selection_start {};
     std::optional<lcf::vterm::GridPosition> m_selection_end {};
     lcf::vterm::GridPosition m_last_mouse_cell {};
-    lcf::vterm::MouseButton m_held_mouse_button = lcf::vterm::MouseButton::eNone;
+    lcf::vterm::EMouseButton m_held_mouse_button = lcf::vterm::EMouseButton::None;
     bool m_has_last_mouse_cell = false;
     lcf::vterm::TerminalSize m_committed_size {0u, 0u};
     lcf::vterm::TerminalSize m_measured_size {0u, 0u};

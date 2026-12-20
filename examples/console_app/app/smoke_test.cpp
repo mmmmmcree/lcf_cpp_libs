@@ -242,7 +242,7 @@ int run_smoke_test(AppSession & session)
     gui_frames_ok = gui_frames_ok and pump_gui_frames(session, 2);
     const std::uint16_t main_cols_before_split = main_pane_p->getViewStatus().m_size.getCols();
 
-    const TerminalPaneId split_r_id = session.m_terminal_workspace.splitPane(main_tab_id, main_pane_id, SplitAxis::eHorizontal);
+    const TerminalPaneId split_r_id = session.m_terminal_workspace.splitPane(main_tab_id, main_pane_id, ESplitAxis::Horizontal);
     TerminalPipeline * split_r_p = session.m_terminal_workspace.findPane(split_r_id);
     session.m_main_host.m_surface->selectTerminalTab(main_tab_id, split_r_id);
     gui_frames_ok = gui_frames_ok and pump_gui_frames(session, 2);
@@ -268,7 +268,7 @@ int run_smoke_test(AppSession & session)
     const bool split_r_ok = split_r_p != nullptr
         and run_vterm_pane_command_and_verify(*split_r_p, "echo SPLIT_PANE_OK", "SPLIT_PANE_OK");
 
-    const TerminalPaneId split_d_id = session.m_terminal_workspace.splitPane(main_tab_id, split_r_id, SplitAxis::eVertical);
+    const TerminalPaneId split_d_id = session.m_terminal_workspace.splitPane(main_tab_id, split_r_id, ESplitAxis::Vertical);
     const bool split_d_ok = split_d_id != 0u;
     session.m_main_host.m_surface->selectTerminalTab(main_tab_id, split_d_id);
     gui_frames_ok = gui_frames_ok and pump_gui_frames(session, 2);
@@ -297,8 +297,8 @@ int run_smoke_test(AppSession & session)
     if (dup_win_ok) {
         const TerminalTabId extra_win_tab = session.m_terminal_workspace.getActiveTab(extra_win_key);
         const TerminalPaneId extra_win_pane = session.m_terminal_workspace.getActivePane(extra_win_key);
-        const TerminalPaneId extra_split_r = session.m_terminal_workspace.splitPane(extra_win_tab, extra_win_pane, SplitAxis::eHorizontal);
-        (void)session.m_terminal_workspace.splitPane(extra_win_tab, extra_split_r, SplitAxis::eVertical);
+        const TerminalPaneId extra_split_r = session.m_terminal_workspace.splitPane(extra_win_tab, extra_win_pane, ESplitAxis::Horizontal);
+        (void)session.m_terminal_workspace.splitPane(extra_win_tab, extra_split_r, ESplitAxis::Vertical);
         // Warm up frame 1/2 (deferred shell spawns + initial layout), then measure steady-state multi-terminal render cost.
         gui_frames_ok = gui_frames_ok and pump_gui_frames(session, 2);
         std::this_thread::sleep_for(std::chrono::milliseconds(80));

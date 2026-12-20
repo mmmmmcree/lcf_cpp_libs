@@ -35,9 +35,9 @@ public:
 private:
     struct ControlOp
     {
-        enum class Kind : std::uint8_t { eRegister, eUnregister };
+        enum class EKind : std::uint8_t { Register, Unregister };
 
-        Kind m_kind = Kind::eRegister;
+        EKind m_kind = EKind::Register;
         PtyProcess * m_endpoint_p = nullptr;
         bool * m_done_p = nullptr;
         std::error_code * m_result_p = nullptr;

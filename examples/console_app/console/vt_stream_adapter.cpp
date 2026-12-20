@@ -23,7 +23,7 @@ bool is_csi_final(char ch) noexcept
 
 void VtStreamAdapter::reset() noexcept
 {
-    m_mode = Mode::eGround;
+    m_mode = EMode::Ground;
     m_output_buffer.clear();
     m_csi_raw.clear();
     m_csi_params.fill(0u);
@@ -40,16 +40,16 @@ void VtStreamAdapter::feed(std::string_view raw_bytes)
     m_output_buffer.reserve(raw_bytes.size());
     for (const char ch : raw_bytes) {
         switch (m_mode) {
-            case Mode::eGround: { this->handleGroundChar(ch); } break;
-            case Mode::eEscape: { this->handleEscapeChar(ch); } break;
-            case Mode::eCsi: { this->handleCsiChar(ch); } break;
-            case Mode::eOsc: {
-                if (ch == '\x07') { m_mode = Mode::eGround; }
-                else if (ch == '\x1B') { m_mode = Mode::eOscEscape; }
+            case EMode::Ground: { this->handleGroundChar(ch); } break;
+            case EMode::Escape: { this->handleEscapeChar(ch); } break;
+            case EMode::Csi: { this->handleCsiChar(ch); } break;
+            case EMode::Osc: {
+                if (ch == '\x07') { m_mode = EMode::Ground; }
+                else if (ch == '\x1B') { m_mode = EMode::OscEscape; }
             } break;
-            case Mode::eOscEscape: {
-                if (ch == '\\') { m_mode = Mode::eGround; }
-                else if (ch != '\x1B') { m_mode = Mode::eOsc; }
+            case EMode::OscEscape: {
+                if (ch == '\\') { m_mode = EMode::Ground; }
+                else if (ch != '\x1B') { m_mode = EMode::Osc; }
             } break;
         }
     }
@@ -66,7 +66,7 @@ void VtStreamAdapter::flushOutputBuffer()
 void VtStreamAdapter::handleGroundChar(char ch)
 {
     switch (ch) {
-        case '\x1B': { m_mode = Mode::eEscape; } break;
+        case '\x1B': { m_mode = EMode::Escape; } break;
         case '\n': {
             m_output_buffer.push_back('\n');
             ++m_last_row;
@@ -85,15 +85,15 @@ void VtStreamAdapter::handleEscapeChar(char ch)
 {
     switch (ch) {
         case '[': {
-            m_mode = Mode::eCsi;
+            m_mode = EMode::Csi;
             m_csi_raw.assign("\x1B[");
             m_csi_params.fill(0u);
             m_csi_param_count = 0u;
             m_csi_has_digit = false;
             m_csi_is_private = false;
         } break;
-        case ']': { m_mode = Mode::eOsc; } break;
-        default: { m_mode = Mode::eGround; } break;
+        case ']': { m_mode = EMode::Osc; } break;
+        default: { m_mode = EMode::Ground; } break;
     }
 }
 
@@ -123,7 +123,7 @@ void VtStreamAdapter::handleCsiChar(char ch)
             if (not is_csi_final(ch)) { return; }
             if (m_csi_has_digit and m_csi_param_count < m_csi_params.size()) { ++m_csi_param_count; }
             this->finishCsi(ch);
-            m_mode = Mode::eGround;
+            m_mode = EMode::Ground;
         } break;
     }
 }

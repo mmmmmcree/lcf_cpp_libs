@@ -44,13 +44,13 @@ void emit_help_text(con::Console & console, std::string_view text)
     while (not text.empty() and (text.front() == '\n' or text.front() == '\r')) { text.remove_prefix(1u); }
     while (not text.empty() and (text.back() == '\n' or text.back() == '\r')) { text.remove_suffix(1u); }
     if (text.empty()) { return; }
-    console.writeLine(con::StreamKind::eSystem, text);
+    console.writeLine(con::EStreamKind::System, text);
 }
 
-void emit_node_message(ConsoleNode & node, bool is_root, con::StreamKind kind, std::string_view text)
+void emit_node_message(ConsoleNode & node, bool is_root, con::EStreamKind kind, std::string_view text)
 {
     if (is_root) {
-        if (kind == con::StreamKind::eStderr) { log::warn("{}", text); }
+        if (kind == con::EStreamKind::Stderr) { log::warn("{}", text); }
         else { log::info("{}", text); }
         return;
     }
@@ -67,8 +67,8 @@ void dispatch_log_message(ConsoleNode & node, bool is_root, std::string_view lev
         else { log::info("{}", message); }
         return;
     }
-    con::StreamKind kind = con::StreamKind::eStdout;
-    if (level == "warn" or level == "error") { kind = con::StreamKind::eStderr; }
+    con::EStreamKind kind = con::EStreamKind::Stdout;
+    if (level == "warn" or level == "error") { kind = con::EStreamKind::Stderr; }
     node.m_console_host.getConsole().writeLine(kind, std::format("[{}] {}", level, message));
 }
 
@@ -76,16 +76,16 @@ void handle_cd_command(
     ConsoleNode & node, bool is_root, std::string_view target, const std::function<void()> & on_workspace_changed)
 {
     if (target.empty()) {
-        emit_node_message(node, is_root, con::StreamKind::eSystem, std::format("cwd: {}", node.m_workspace.getWorkingDirectory()));
+        emit_node_message(node, is_root, con::EStreamKind::System, std::format("cwd: {}", node.m_workspace.getWorkingDirectory()));
         return;
     }
     const auto updated = node.m_workspace.changeWorkingDirectory(target);
     if (not updated) {
-        emit_node_message(node, is_root, con::StreamKind::eStderr, updated.error());
+        emit_node_message(node, is_root, con::EStreamKind::Stderr, updated.error());
         return;
     }
     if (on_workspace_changed) { on_workspace_changed(); }
-    emit_node_message(node, is_root, con::StreamKind::eSystem, std::format("cwd: {}", *updated));
+    emit_node_message(node, is_root, con::EStreamKind::System, std::format("cwd: {}", *updated));
 }
 
 void handle_fission_command(
@@ -94,11 +94,11 @@ void handle_fission_command(
 {
     const auto children = tree.fissionNode(node_id, count);
     if (children.empty()) {
-        emit_node_message(node, is_root, con::StreamKind::eStderr, "Failed to fission console node.");
+        emit_node_message(node, is_root, con::EStreamKind::Stderr, "Failed to fission console node.");
         return;
     }
     if (on_workspace_changed) { on_workspace_changed(); }
-    emit_node_message(node, is_root, con::StreamKind::eSystem,
+    emit_node_message(node, is_root, con::EStreamKind::System,
         std::format("Fissioned [{}] +{} child console(s). Use '[0]/help' or '[*]/pwd'.",
             tree.getAddress(node_id), children.size()));
 }
@@ -157,15 +157,15 @@ CommandHandler InputRouter::makeCommandHandler(ConsoleNode & node, bool & closed
         },
         .m_on_stdout = [&node, is_root](std::string_view text) {
             if (is_root) { std::cout << text << '\n' << std::flush; }
-            else { node.m_console_host.getConsole().writeLine(con::StreamKind::eStdout, text); }
+            else { node.m_console_host.getConsole().writeLine(con::EStreamKind::Stdout, text); }
         },
         .m_on_stderr = [&node, is_root](std::string_view text) {
             if (is_root) { std::cerr << text << '\n' << std::flush; }
-            else { node.m_console_host.getConsole().writeLine(con::StreamKind::eStderr, text); }
+            else { node.m_console_host.getConsole().writeLine(con::EStreamKind::Stderr, text); }
         },
         .m_on_colors = [&node, is_root] {
             if (is_root) { log::info<log::rainbow>("Logger TrueColor gradient via lcf::log."); }
-            else { node.m_console_host.getConsole().writeLine(con::StreamKind::eSystem, "Use /colors on root console for log rainbow demo."); }
+            else { node.m_console_host.getConsole().writeLine(con::EStreamKind::System, "Use /colors on root console for log rainbow demo."); }
         },
         .m_on_progress = [this, node_id](int steps, int delay_ms) {
             if (m_on_run_progress) { m_on_run_progress(node_id, steps, delay_ms); }
@@ -176,14 +176,14 @@ CommandHandler InputRouter::makeCommandHandler(ConsoleNode & node, bool & closed
         },
         .m_on_detach = [&node, is_root] {
             if (not node.m_console_pty.isRunning()) {
-                emit_node_message(node, is_root, con::StreamKind::eSystem, "No PTY process is currently running.");
+                emit_node_message(node, is_root, con::EStreamKind::System, "No PTY process is currently running.");
                 return;
             }
             node.m_console_pty.detach();
         },
         .m_on_eof = [&node, is_root] {
             if (not node.m_console_pty.isRunning()) {
-                emit_node_message(node, is_root, con::StreamKind::eSystem, "No PTY process is currently running.");
+                emit_node_message(node, is_root, con::EStreamKind::System, "No PTY process is currently running.");
                 return;
             }
             (void)node.m_console_pty.sendEof();
@@ -192,9 +192,9 @@ CommandHandler InputRouter::makeCommandHandler(ConsoleNode & node, bool & closed
             handle_cd_command(node, is_root, target, m_on_workspace_changed);
         },
         .m_on_pwd = [&node, is_root] {
-            emit_node_message(node, is_root, con::StreamKind::eSystem, std::format("cwd: {}", node.m_workspace.getWorkingDirectory()));
+            emit_node_message(node, is_root, con::EStreamKind::System, std::format("cwd: {}", node.m_workspace.getWorkingDirectory()));
         },
-        .m_on_clear = [&console] { console.clear(con::ConsoleClearFlags::eOutput); },
+        .m_on_clear = [&console] { console.clear(con::EConsoleClearFlags::Output); },
         .m_on_quit = [this] {
             log::info("Shutdown requested from CLI.");
             if (m_on_quit_requested) { m_on_quit_requested(); }
@@ -212,11 +212,11 @@ CommandHandler InputRouter::makeCommandHandler(ConsoleNode & node, bool & closed
             if (m_on_window_action) { m_on_window_action(action); }
         },
         .m_on_tree = [this, &console, node_id] {
-            console.writeLine(con::StreamKind::eSystem, m_console_tree_p->formatTreeSummary(node_id));
+            console.writeLine(con::EStreamKind::System, m_console_tree_p->formatTreeSummary(node_id));
         },
         .m_on_close = [this, &node, is_root, node_id, &closed_self] {
             if (is_root) {
-                emit_node_message(node, true, con::StreamKind::eStderr, "Cannot close root console; use /quit to exit.");
+                emit_node_message(node, true, con::EStreamKind::Stderr, "Cannot close root console; use /quit to exit.");
                 return;
             }
             closed_self = m_console_tree_p->closeNode(node_id);
@@ -241,13 +241,13 @@ bool InputRouter::executeLine(ConsoleNodeId origin_id, std::string_view line)
     if (line.front() == '[') {
         const RouteParseResult route = m_console_tree_p->resolveRoute(origin_id, line);
         if (not route.m_ok) {
-            emit_node_message(*origin, is_root, con::StreamKind::eStderr, route.m_error);
+            emit_node_message(*origin, is_root, con::EStreamKind::Stderr, route.m_error);
             return true;
         }
         for (const ConsoleNodeId target_id : route.m_targets) {
             const auto target = m_console_tree_p->acquireNode(target_id);
             if (not target) { continue; }
-            target->m_console_host.getConsole().writeLine(con::StreamKind::eInputEcho, std::format("> {}", route.m_command));
+            target->m_console_host.getConsole().writeLine(con::EStreamKind::InputEcho, std::format("> {}", route.m_command));
             if (not this->executeLine(target_id, route.m_command)) { return false; }
         }
         return true;
@@ -258,7 +258,7 @@ bool InputRouter::executeLine(ConsoleNodeId origin_id, std::string_view line)
         CommandHandler handler = this->makeCommandHandler(*origin, closed_self);
         const CommandExecuteResult result = m_commands.executeCommand(line, handler);
         if (closed_self) { return true; }
-        if (not result.m_ok) { emit_node_message(*origin, is_root, con::StreamKind::eStderr, result.m_message); return true; }
+        if (not result.m_ok) { emit_node_message(*origin, is_root, con::EStreamKind::Stderr, result.m_message); return true; }
         if (result.m_help_requested) { emit_help_text(console, result.m_message); return true; }
         return not result.m_quit_requested;
     }
@@ -275,7 +275,7 @@ bool InputRouter::executeLine(ConsoleNodeId origin_id, std::string_view line)
         return true;
     }
 
-    emit_node_message(*origin, is_root, con::StreamKind::eSystem, std::format("[stdin] {}", line));
+    emit_node_message(*origin, is_root, con::EStreamKind::System, std::format("[stdin] {}", line));
     return true;
 }
 

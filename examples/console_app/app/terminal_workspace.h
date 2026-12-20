@@ -66,7 +66,7 @@ public:
     TerminalTabId getActiveTab(WindowKey window_key) const noexcept;
     TerminalPaneId getActivePane(WindowKey window_key) const noexcept;
 
-    TerminalPaneId splitPane(TerminalTabId tab_id, TerminalPaneId pane_id, SplitAxis axis);
+    TerminalPaneId splitPane(TerminalTabId tab_id, TerminalPaneId pane_id, ESplitAxis axis);
     bool closePane(WindowKey window_key, TerminalTabId tab_id, TerminalPaneId pane_id);
     void setSplitRatio(TerminalTabId tab_id, SplitNodeId split_id, float ratio);
     void setActivePane(TerminalTabId tab_id, TerminalPaneId pane_id);
@@ -87,7 +87,7 @@ private:
         TerminalPaneId target_pane_id,
         TerminalPaneId new_pane_id,
         SplitNodeId new_split_id,
-        SplitAxis axis);
+        ESplitAxis axis);
     static bool remove_leaf(std::unique_ptr<SplitLayoutNode> & slot, TerminalPaneId target_pane_id);
 private:
     PtyPollerHost * m_poller_host_p = nullptr;

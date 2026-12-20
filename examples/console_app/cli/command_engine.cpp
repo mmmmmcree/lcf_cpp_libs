@@ -127,7 +127,7 @@ void complete_directory_arg(std::string_view prefix, std::vector<cli::Completion
             .m_insert_text = candidate_path.generic_string(),
             .m_label = name + "/",
             .m_description = "Directory",
-            .m_kind = cli::CompletionKind::ePositional,
+            .m_kind = cli::ECompletionKind::Positional,
         });
     }
 }
@@ -152,7 +152,7 @@ void CommandEngine::init()
                     .m_insert_text = std::string {cand.getLabel()},
                     .m_label = std::string {cand.getLabel()},
                     .m_description = std::string {cand.getDescription()},
-                    .m_kind = cli::CompletionKind::ePositional,
+                    .m_kind = cli::ECompletionKind::Positional,
                 });
             }
         });
@@ -242,7 +242,7 @@ void CommandEngine::registerProcessCommands(cli::CommandRegistry & registry)
                     .m_insert_text = std::string {program},
                     .m_label = std::string {program},
                     .m_description = std::string {description},
-                    .m_kind = cli::CompletionKind::ePositional,
+                    .m_kind = cli::ECompletionKind::Positional,
                 });
             }
         });

@@ -66,7 +66,7 @@ std::error_code PtyPollerHost::registerEndpoint(PtyProcess & endpoint)
         return std::make_error_code(std::errc::operation_canceled);
     }
     m_pending_ops.push_back(ControlOp {
-        .m_kind = ControlOp::Kind::eRegister,
+        .m_kind = ControlOp::EKind::Register,
         .m_endpoint_p = &endpoint,
         .m_done_p = &done,
         .m_result_p = &result,
@@ -87,7 +87,7 @@ void PtyPollerHost::unregisterEndpoint(PtyProcess & endpoint)
         return;
     }
     m_pending_ops.push_back(ControlOp {
-        .m_kind = ControlOp::Kind::eUnregister,
+        .m_kind = ControlOp::EKind::Unregister,
         .m_endpoint_p = &endpoint,
         .m_done_p = &done,
         .m_result_p = &result,
@@ -149,7 +149,7 @@ void PtyPollerHost::processControlOps(bool shutting_down)
     for (const auto & [kind, endpoint_p, done_p, result_p] : ops) {
         std::error_code ec {};
         switch (kind) {
-            case ControlOp::Kind::eRegister: {
+            case ControlOp::EKind::Register: {
                 if (shutting_down) {
                     ec = std::make_error_code(std::errc::operation_canceled);
                     break;
@@ -161,7 +161,7 @@ void PtyPollerHost::processControlOps(bool shutting_down)
                     m_endpoints.push_back(endpoint_p);
                 }
             } break;
-            case ControlOp::Kind::eUnregister: {
+            case ControlOp::EKind::Unregister: {
                 (void)m_poller.remove(endpoint_p->getNativePty());
                 endpoint_p->closeOnOwnerFallback();
                 std::erase(m_endpoints, endpoint_p);

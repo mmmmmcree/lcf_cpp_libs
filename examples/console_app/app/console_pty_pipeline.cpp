@@ -41,7 +41,7 @@ bool ConsolePtyPipeline::init(
     m_attached_repl.store(false, std::memory_order_release);
 
     m_adapter.setEmitCallback([this](std::string_view text) {
-        if (m_console_p) { m_console_p->write(con::StreamKind::eStdout, text); }
+        if (m_console_p) { m_console_p->write(con::EStreamKind::Stdout, text); }
     });
     m_adapter.setReplyCallback([this](std::string_view reply) {
         (void)m_pty.write(reply);
@@ -61,16 +61,16 @@ bool ConsolePtyPipeline::init(
             if (not m_console_p) { return; }
             (void)m_console_p->setInputPrompt(build_session_prompt(label, attached));
             if (attached) {
-                m_console_p->writeLine(con::StreamKind::eSystem,
+                m_console_p->writeLine(con::EStreamKind::System,
                     std::format("[pty] attached: {} (Ctrl+C interrupt, /eof Ctrl+D, /detach stop)", label));
             } else {
-                m_console_p->writeLine(con::StreamKind::eSystem, std::format("[pty] $ {}", label));
+                m_console_p->writeLine(con::EStreamKind::System, std::format("[pty] $ {}", label));
             }
         },
         .m_on_spawn_failed = [this](std::string_view label, std::error_code ec) {
             m_attached_repl.store(false, std::memory_order_release);
             if (m_console_p) {
-                m_console_p->writeLine(con::StreamKind::eStderr, std::format("[pty] spawn failed ({}): {}", label, ec.message()));
+                m_console_p->writeLine(con::EStreamKind::Stderr, std::format("[pty] spawn failed ({}): {}", label, ec.message()));
             }
         },
         .m_on_output = [this](std::string_view chunk) { m_adapter.feed(chunk); },
@@ -78,14 +78,14 @@ bool ConsolePtyPipeline::init(
             m_attached_repl.store(false, std::memory_order_release);
             if (not m_console_p) { return; }
             (void)m_console_p->setInputPrompt(k_default_prompt);
-            m_console_p->writeLine(con::StreamKind::eSystem, std::format("[pty] detached: {}", label));
+            m_console_p->writeLine(con::EStreamKind::System, std::format("[pty] detached: {}", label));
         },
         .m_on_exit = [this](std::string_view label, pty::ExitStatus status, double elapsed) {
             m_attached_repl.store(false, std::memory_order_release);
             if (not m_console_p) { return; }
             (void)m_console_p->setInputPrompt(k_default_prompt);
-            con::StreamKind kind = con::StreamKind::eStderr;
-            if (status.getCode() == 0) { kind = con::StreamKind::eSystem; }
+            con::EStreamKind kind = con::EStreamKind::Stderr;
+            if (status.getCode() == 0) { kind = con::EStreamKind::System; }
             m_console_p->writeLine(kind, std::format("[pty] {} exited with code {} ({:.2f}s)", label, status.getCode(), elapsed));
         },
     };
@@ -148,24 +148,24 @@ bool ConsolePtyPipeline::writeLine(std::string_view utf8_line)
 bool ConsolePtyPipeline::sendInterrupt()
 {
     if (not this->isRunning()) { return false; }
-    const std::error_code ec = m_pty.sendSignal(pty::ControlSignal::eInterrupt);
+    const std::error_code ec = m_pty.sendSignal(pty::EControlSignal::Interrupt);
     if (ec) {
         log::warn("[pty] interrupt failed: {}", ec.message());
         return false;
     }
-    if (m_console_p) { m_console_p->writeLine(con::StreamKind::eSystem, "[pty] ^C"); }
+    if (m_console_p) { m_console_p->writeLine(con::EStreamKind::System, "[pty] ^C"); }
     return true;
 }
 
 bool ConsolePtyPipeline::sendEof()
 {
     if (not this->isRunning()) { return false; }
-    const std::error_code ec = m_pty.sendSignal(pty::ControlSignal::eEof);
+    const std::error_code ec = m_pty.sendSignal(pty::EControlSignal::Eof);
     if (ec) {
         log::warn("[pty] EOF signal failed: {}", ec.message());
         return false;
     }
-    if (m_console_p) { m_console_p->writeLine(con::StreamKind::eSystem, "[pty] ^D"); }
+    if (m_console_p) { m_console_p->writeLine(con::EStreamKind::System, "[pty] ^D"); }
     return true;
 }
 

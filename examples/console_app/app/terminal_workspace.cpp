@@ -126,7 +126,7 @@ TerminalPaneId TerminalWorkspace::getActivePane(WindowKey window_key) const noex
     return it->second.m_active_pane_id;
 }
 
-TerminalPaneId TerminalWorkspace::splitPane(TerminalTabId tab_id, TerminalPaneId pane_id, SplitAxis axis)
+TerminalPaneId TerminalWorkspace::splitPane(TerminalTabId tab_id, TerminalPaneId pane_id, ESplitAxis axis)
 {
     const auto tab_it = m_tabs.find(tab_id);
     if (tab_it == m_tabs.end()) { return 0u; }
@@ -301,7 +301,7 @@ bool TerminalWorkspace::split_leaf(
     TerminalPaneId target_pane_id,
     TerminalPaneId new_pane_id,
     SplitNodeId new_split_id,
-    SplitAxis axis)
+    ESplitAxis axis)
 {
     if (not slot) { return false; }
     if (slot->isLeaf()) {

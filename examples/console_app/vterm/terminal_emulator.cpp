@@ -25,7 +25,7 @@ std::expected<void, std::error_code> TerminalEmulator::init(
 {
     vt::VirtualTerminalOptions options;
     options.setSize(initial_size).setMaxSize(max_size).setReserveMaxSize(false);
-    if (screen_wake_target) { options.setWakeTarget(vt::WakeTargetKind::eScreen, screen_wake_target); }
+    if (screen_wake_target) { options.setWakeTarget(vt::EWakeTargetKind::Screen, screen_wake_target); }
     auto expected_vterm = vt::make_virtual_terminal(options);
     if (not expected_vterm) { return std::unexpected(expected_vterm.error()); }
     m_vterm = std::move(*expected_vterm);
@@ -110,10 +110,10 @@ vt::ScreenBufferCapacity TerminalEmulator::getScreenBufferCapacity() const noexc
     return m_vterm.getScreenBufferCapacity();
 }
 
-std::expected<vt::ReadStatus, std::error_code> TerminalEmulator::readScreen(
+std::expected<vt::EReadStatus, std::error_code> TerminalEmulator::readScreen(
     vt::ScreenBuffer & target, std::size_t scroll_offset) const noexcept
 {
-    if (not m_vterm) { return vt::ReadStatus::eUnchanged; }
+    if (not m_vterm) { return vt::EReadStatus::Unchanged; }
     return m_vterm.readScreen(target, scroll_offset);
 }
 

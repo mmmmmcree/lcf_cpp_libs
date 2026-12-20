@@ -20,103 +20,103 @@ namespace lcf::console_app::imgui_backend {
 
 namespace {
 
-// Endpoint assertions guard the contiguous, identically ordered key ranges in win::KeyCode and ImGuiKey.
-static_assert(std::to_underlying(win::KeyCode::eZ) - std::to_underlying(win::KeyCode::eA) == ImGuiKey_Z - ImGuiKey_A);
-static_assert(std::to_underlying(win::KeyCode::eDigit9) - std::to_underlying(win::KeyCode::eDigit0) == ImGuiKey_9 - ImGuiKey_0);
-static_assert(std::to_underlying(win::KeyCode::eF12) - std::to_underlying(win::KeyCode::eF1) == ImGuiKey_F12 - ImGuiKey_F1);
-static_assert(std::to_underlying(win::KeyCode::eKp9) - std::to_underlying(win::KeyCode::eKp0) == ImGuiKey_Keypad9 - ImGuiKey_Keypad0);
+// Endpoint assertions guard the contiguous, identically ordered key ranges in win::EKeyCode and ImGuiKey.
+static_assert(std::to_underlying(win::EKeyCode::Z) - std::to_underlying(win::EKeyCode::A) == ImGuiKey_Z - ImGuiKey_A);
+static_assert(std::to_underlying(win::EKeyCode::Digit9) - std::to_underlying(win::EKeyCode::Digit0) == ImGuiKey_9 - ImGuiKey_0);
+static_assert(std::to_underlying(win::EKeyCode::F12) - std::to_underlying(win::EKeyCode::F1) == ImGuiKey_F12 - ImGuiKey_F1);
+static_assert(std::to_underlying(win::EKeyCode::Kp9) - std::to_underlying(win::EKeyCode::Kp0) == ImGuiKey_Keypad9 - ImGuiKey_Keypad0);
 
-template <win::KeyCode First, ImGuiKey Base>
-constexpr ImGuiKey map_key_range(win::KeyCode key) noexcept
+template <win::EKeyCode First, ImGuiKey Base>
+constexpr ImGuiKey map_key_range(win::EKeyCode key) noexcept
 {
     return static_cast<ImGuiKey>(static_cast<int>(Base) + (std::to_underlying(key) - std::to_underlying(First)));
 }
 
-ImGuiKey to_imgui_key(win::KeyCode key) noexcept
+ImGuiKey to_imgui_key(win::EKeyCode key) noexcept
 {
-    if (key >= win::KeyCode::eA and key <= win::KeyCode::eZ) {
-        return map_key_range<win::KeyCode::eA, ImGuiKey_A>(key);
+    if (key >= win::EKeyCode::A and key <= win::EKeyCode::Z) {
+        return map_key_range<win::EKeyCode::A, ImGuiKey_A>(key);
     }
-    if (key >= win::KeyCode::eDigit0 and key <= win::KeyCode::eDigit9) {
-        return map_key_range<win::KeyCode::eDigit0, ImGuiKey_0>(key);
+    if (key >= win::EKeyCode::Digit0 and key <= win::EKeyCode::Digit9) {
+        return map_key_range<win::EKeyCode::Digit0, ImGuiKey_0>(key);
     }
-    if (key >= win::KeyCode::eF1 and key <= win::KeyCode::eF12) {
-        return map_key_range<win::KeyCode::eF1, ImGuiKey_F1>(key);
+    if (key >= win::EKeyCode::F1 and key <= win::EKeyCode::F12) {
+        return map_key_range<win::EKeyCode::F1, ImGuiKey_F1>(key);
     }
-    if (key >= win::KeyCode::eKp0 and key <= win::KeyCode::eKp9) {
-        return map_key_range<win::KeyCode::eKp0, ImGuiKey_Keypad0>(key);
+    if (key >= win::EKeyCode::Kp0 and key <= win::EKeyCode::Kp9) {
+        return map_key_range<win::EKeyCode::Kp0, ImGuiKey_Keypad0>(key);
     }
 
     switch (key) {
-        case win::KeyCode::eTab: { return ImGuiKey_Tab; }
-        case win::KeyCode::eLeft: { return ImGuiKey_LeftArrow; }
-        case win::KeyCode::eRight: { return ImGuiKey_RightArrow; }
-        case win::KeyCode::eUp: { return ImGuiKey_UpArrow; }
-        case win::KeyCode::eDown: { return ImGuiKey_DownArrow; }
-        case win::KeyCode::ePageUp: { return ImGuiKey_PageUp; }
-        case win::KeyCode::ePageDown: { return ImGuiKey_PageDown; }
-        case win::KeyCode::eHome: { return ImGuiKey_Home; }
-        case win::KeyCode::eEnd: { return ImGuiKey_End; }
-        case win::KeyCode::eInsert: { return ImGuiKey_Insert; }
-        case win::KeyCode::eDelete: { return ImGuiKey_Delete; }
-        case win::KeyCode::eBackspace: { return ImGuiKey_Backspace; }
-        case win::KeyCode::eSpace: { return ImGuiKey_Space; }
-        case win::KeyCode::eEnter: { return ImGuiKey_Enter; }
-        case win::KeyCode::eEscape: { return ImGuiKey_Escape; }
-        case win::KeyCode::eApostrophe: { return ImGuiKey_Apostrophe; }
-        case win::KeyCode::eComma: { return ImGuiKey_Comma; }
-        case win::KeyCode::eMinus: { return ImGuiKey_Minus; }
-        case win::KeyCode::ePeriod: { return ImGuiKey_Period; }
-        case win::KeyCode::eSlash: { return ImGuiKey_Slash; }
-        case win::KeyCode::eSemicolon: { return ImGuiKey_Semicolon; }
-        case win::KeyCode::eEqual: { return ImGuiKey_Equal; }
-        case win::KeyCode::eLeftBracket: { return ImGuiKey_LeftBracket; }
-        case win::KeyCode::eBackslash: { return ImGuiKey_Backslash; }
-        case win::KeyCode::eRightBracket: { return ImGuiKey_RightBracket; }
-        case win::KeyCode::eGrave: { return ImGuiKey_GraveAccent; }
-        case win::KeyCode::eCapsLock: { return ImGuiKey_CapsLock; }
-        case win::KeyCode::eScrollLock: { return ImGuiKey_ScrollLock; }
-        case win::KeyCode::eNumLock: { return ImGuiKey_NumLock; }
-        case win::KeyCode::ePrintScreen: { return ImGuiKey_PrintScreen; }
-        case win::KeyCode::ePause: { return ImGuiKey_Pause; }
-        case win::KeyCode::eKpDecimal: { return ImGuiKey_KeypadDecimal; }
-        case win::KeyCode::eKpDivide: { return ImGuiKey_KeypadDivide; }
-        case win::KeyCode::eKpMultiply: { return ImGuiKey_KeypadMultiply; }
-        case win::KeyCode::eKpSubtract: { return ImGuiKey_KeypadSubtract; }
-        case win::KeyCode::eKpAdd: { return ImGuiKey_KeypadAdd; }
-        case win::KeyCode::eKpEnter: { return ImGuiKey_KeypadEnter; }
-        case win::KeyCode::eKpEqual: { return ImGuiKey_KeypadEqual; }
-        case win::KeyCode::eLeftShift: { return ImGuiKey_LeftShift; }
-        case win::KeyCode::eLeftControl: { return ImGuiKey_LeftCtrl; }
-        case win::KeyCode::eLeftAlt: { return ImGuiKey_LeftAlt; }
-        case win::KeyCode::eLeftSuper: { return ImGuiKey_LeftSuper; }
-        case win::KeyCode::eRightShift: { return ImGuiKey_RightShift; }
-        case win::KeyCode::eRightControl: { return ImGuiKey_RightCtrl; }
-        case win::KeyCode::eRightAlt: { return ImGuiKey_RightAlt; }
-        case win::KeyCode::eRightSuper: { return ImGuiKey_RightSuper; }
-        case win::KeyCode::eMenu: { return ImGuiKey_Menu; }
+        case win::EKeyCode::Tab: { return ImGuiKey_Tab; }
+        case win::EKeyCode::Left: { return ImGuiKey_LeftArrow; }
+        case win::EKeyCode::Right: { return ImGuiKey_RightArrow; }
+        case win::EKeyCode::Up: { return ImGuiKey_UpArrow; }
+        case win::EKeyCode::Down: { return ImGuiKey_DownArrow; }
+        case win::EKeyCode::PageUp: { return ImGuiKey_PageUp; }
+        case win::EKeyCode::PageDown: { return ImGuiKey_PageDown; }
+        case win::EKeyCode::Home: { return ImGuiKey_Home; }
+        case win::EKeyCode::End: { return ImGuiKey_End; }
+        case win::EKeyCode::Insert: { return ImGuiKey_Insert; }
+        case win::EKeyCode::Delete: { return ImGuiKey_Delete; }
+        case win::EKeyCode::Backspace: { return ImGuiKey_Backspace; }
+        case win::EKeyCode::Space: { return ImGuiKey_Space; }
+        case win::EKeyCode::Enter: { return ImGuiKey_Enter; }
+        case win::EKeyCode::Escape: { return ImGuiKey_Escape; }
+        case win::EKeyCode::Apostrophe: { return ImGuiKey_Apostrophe; }
+        case win::EKeyCode::Comma: { return ImGuiKey_Comma; }
+        case win::EKeyCode::Minus: { return ImGuiKey_Minus; }
+        case win::EKeyCode::Period: { return ImGuiKey_Period; }
+        case win::EKeyCode::Slash: { return ImGuiKey_Slash; }
+        case win::EKeyCode::Semicolon: { return ImGuiKey_Semicolon; }
+        case win::EKeyCode::Equal: { return ImGuiKey_Equal; }
+        case win::EKeyCode::LeftBracket: { return ImGuiKey_LeftBracket; }
+        case win::EKeyCode::Backslash: { return ImGuiKey_Backslash; }
+        case win::EKeyCode::RightBracket: { return ImGuiKey_RightBracket; }
+        case win::EKeyCode::Grave: { return ImGuiKey_GraveAccent; }
+        case win::EKeyCode::CapsLock: { return ImGuiKey_CapsLock; }
+        case win::EKeyCode::ScrollLock: { return ImGuiKey_ScrollLock; }
+        case win::EKeyCode::NumLock: { return ImGuiKey_NumLock; }
+        case win::EKeyCode::PrintScreen: { return ImGuiKey_PrintScreen; }
+        case win::EKeyCode::Pause: { return ImGuiKey_Pause; }
+        case win::EKeyCode::KpDecimal: { return ImGuiKey_KeypadDecimal; }
+        case win::EKeyCode::KpDivide: { return ImGuiKey_KeypadDivide; }
+        case win::EKeyCode::KpMultiply: { return ImGuiKey_KeypadMultiply; }
+        case win::EKeyCode::KpSubtract: { return ImGuiKey_KeypadSubtract; }
+        case win::EKeyCode::KpAdd: { return ImGuiKey_KeypadAdd; }
+        case win::EKeyCode::KpEnter: { return ImGuiKey_KeypadEnter; }
+        case win::EKeyCode::KpEqual: { return ImGuiKey_KeypadEqual; }
+        case win::EKeyCode::LeftShift: { return ImGuiKey_LeftShift; }
+        case win::EKeyCode::LeftControl: { return ImGuiKey_LeftCtrl; }
+        case win::EKeyCode::LeftAlt: { return ImGuiKey_LeftAlt; }
+        case win::EKeyCode::LeftSuper: { return ImGuiKey_LeftSuper; }
+        case win::EKeyCode::RightShift: { return ImGuiKey_RightShift; }
+        case win::EKeyCode::RightControl: { return ImGuiKey_RightCtrl; }
+        case win::EKeyCode::RightAlt: { return ImGuiKey_RightAlt; }
+        case win::EKeyCode::RightSuper: { return ImGuiKey_RightSuper; }
+        case win::EKeyCode::Menu: { return ImGuiKey_Menu; }
         default: { return ImGuiKey_None; }
     }
 }
 
-int to_imgui_mouse_button(win::MouseButton button) noexcept
+int to_imgui_mouse_button(win::EMouseButton button) noexcept
 {
     switch (button) {
-        case win::MouseButton::eLeft: { return 0; }
-        case win::MouseButton::eRight: { return 1; }
-        case win::MouseButton::eMiddle: { return 2; }
-        case win::MouseButton::eX1: { return 3; }
-        case win::MouseButton::eX2: { return 4; }
+        case win::EMouseButton::Left: { return 0; }
+        case win::EMouseButton::Right: { return 1; }
+        case win::EMouseButton::Middle: { return 2; }
+        case win::EMouseButton::X1: { return 3; }
+        case win::EMouseButton::X2: { return 4; }
         default: { return -1; }
     }
 }
 
-void sync_mods(ImGuiIO & io, win::KeyModifierFlags mods) noexcept
+void sync_mods(ImGuiIO & io, win::EKeyModifierFlags mods) noexcept
 {
-    io.AddKeyEvent(ImGuiMod_Ctrl, win::utils::has_flags(mods, win::KeyModifierFlags::eControl));
-    io.AddKeyEvent(ImGuiMod_Shift, win::utils::has_flags(mods, win::KeyModifierFlags::eShift));
-    io.AddKeyEvent(ImGuiMod_Alt, win::utils::has_flags(mods, win::KeyModifierFlags::eAlt));
-    io.AddKeyEvent(ImGuiMod_Super, win::utils::has_flags(mods, win::KeyModifierFlags::eSuper));
+    io.AddKeyEvent(ImGuiMod_Ctrl, win::utils::has_flags(mods, win::EKeyModifierFlags::Control));
+    io.AddKeyEvent(ImGuiMod_Shift, win::utils::has_flags(mods, win::EKeyModifierFlags::Shift));
+    io.AddKeyEvent(ImGuiMod_Alt, win::utils::has_flags(mods, win::EKeyModifierFlags::Alt));
+    io.AddKeyEvent(ImGuiMod_Super, win::utils::has_flags(mods, win::EKeyModifierFlags::Super));
 }
 
 const ImWchar * terminal_base_glyph_ranges() noexcept

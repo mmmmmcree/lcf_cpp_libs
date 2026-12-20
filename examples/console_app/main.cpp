@@ -37,11 +37,11 @@ int main(int argc, char ** argv)
 
     log::LogOptions log_options;
     log_options.setLoggerName("app")
-        .setLevel(log::Level::eTrace)
-        .setDispatchMode(log::DispatchMode::eSync)
+        .setLevel(log::ELevel::Trace)
+        .setDispatchMode(log::EDispatchMode::Sync)
         .setMaxMessageBytes(4096u)
         .setMaxLineBytes(8192u)
-        .setConsoleOptions(log::ConsoleSinkOptions {}.setColorMode(log::ColorMode::eAlways));
+        .setConsoleOptions(log::ConsoleSinkOptions {}.setColorMode(log::EColorMode::Always));
     auto log_guard = log::configure(log_options);
     if (not log_guard) {
         std::cerr << std::format("log::configure failed: {}\n", log_guard.error().message());

@@ -77,9 +77,9 @@ private:
 
     struct PendingWorkspaceCommand
     {
-        enum class Kind : std::uint8_t { eSplit, eTab, eWindow };
+        enum class EKind : std::uint8_t { Split, Tab, Window };
 
-        Kind m_kind = Kind::eSplit;
+        EKind m_kind = EKind::Split;
         std::string m_arg {};
     };
 
@@ -97,7 +97,7 @@ private:
     };
 
     void shutdownSubsystems();
-    void queueWorkspaceCommand(PendingWorkspaceCommand::Kind kind, std::string_view arg);
+    void queueWorkspaceCommand(PendingWorkspaceCommand::EKind kind, std::string_view arg);
     void drainPendingWorkspaceCommands();
     void executeWorkspaceCommand(const PendingWorkspaceCommand & cmd);
     std::vector<CollectedWindowActions> renderFrame(
@@ -115,7 +115,7 @@ private:
     void processWindowEvents();
     void handleWindowEvent(WindowHost & host, const lcf::win::Event & event, EventBatchEffects & effects);
     void handleWindowKeyPressed(WindowHost & host, const lcf::win::KeyPressedEvent & key_ev, EventBatchEffects & effects);
-    void handleWorkspaceShortcut(WindowHost & host, lcf::win::KeyCode key, EventBatchEffects & effects);
+    void handleWorkspaceShortcut(WindowHost & host, lcf::win::EKeyCode key, EventBatchEffects & effects);
 private:
     LaunchConfig m_config {};
     lcf::win::Display m_display {};

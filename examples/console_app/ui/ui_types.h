@@ -20,10 +20,10 @@ using TerminalTabId = std::uint64_t;
 using TerminalPaneId = std::uint64_t;
 using SplitNodeId = std::uint64_t;
 
-enum class SplitAxis : std::uint8_t
+enum class ESplitAxis : std::uint8_t
 {
-    eHorizontal = 0, // Side-by-side (split right)
-    eVertical = 1,   // Stacked (split down)
+    Horizontal = 0, // Side-by-side (split right)
+    Vertical = 1,   // Stacked (split down)
 };
 
 struct GridDimensions
@@ -59,7 +59,7 @@ struct TerminalStatus
 struct SplitLayoutNode
 {
     SplitNodeId m_id = 0u;
-    SplitAxis m_axis = SplitAxis::eHorizontal;
+    ESplitAxis m_axis = ESplitAxis::Horizontal;
     float m_ratio = 0.5f;
     TerminalPaneId m_pane_id = 0u;
     std::unique_ptr<SplitLayoutNode> m_first {};
@@ -149,7 +149,7 @@ struct SplitPaneRequest
 {
     TerminalTabId m_tab_id = 0u;
     TerminalPaneId m_pane_id = 0u;
-    SplitAxis m_axis = SplitAxis::eHorizontal;
+    ESplitAxis m_axis = ESplitAxis::Horizontal;
 };
 
 struct ClosePaneRequest

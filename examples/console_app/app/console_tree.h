@@ -61,8 +61,8 @@ struct ConsoleRenderSnapshot
 
 struct ConsoleTreeOptions
 {
-    lcf::console::StandardStreamFlags m_root_redirect_streams = lcf::console::StandardStreamFlags::eAll;
-    lcf::console::ConsoleFlags m_root_flags = lcf::console::ConsoleFlags::eNone;
+    lcf::console::EStandardStreamFlags m_root_redirect_streams = lcf::console::EStandardStreamFlags::All;
+    lcf::console::EConsoleFlags m_root_flags = lcf::console::EConsoleFlags::None;
     bool m_root_start_io_thread = true;
     lcf::console::utils::AnyWakeableRef m_output_wake_target {};
     lcf::console::utils::AnyWakeableRef m_input_wake_target {};
@@ -114,7 +114,7 @@ private:
 
     std::shared_ptr<ConsoleNode> createChildNode(std::string_view inherited_cwd);
     void attachNodeCallbacks(ConsoleNode & node, bool mirror_to_ancestors);
-    void forwardOutputToAncestors(ConsoleNodeId source_id, lcf::console::StreamKind kind, std::string_view text, bool is_line);
+    void forwardOutputToAncestors(ConsoleNodeId source_id, lcf::console::EStreamKind kind, std::string_view text, bool is_line);
     bool resolveSegmentsUnlocked(
         ConsoleNode * start_p,
         const std::vector<std::optional<std::size_t>> & segments,

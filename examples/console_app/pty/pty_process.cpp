@@ -107,7 +107,7 @@ std::error_code PtyProcess::writeLine(std::string_view utf8_line)
     return m_pty.writeLine(utf8_line);
 }
 
-std::error_code PtyProcess::sendSignal(pty::ControlSignal signal)
+std::error_code PtyProcess::sendSignal(pty::EControlSignal signal)
 {
     if (not this->isRunning()) { return {}; }
     return m_pty.sendSignal(signal);

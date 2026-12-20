@@ -16,11 +16,11 @@ constexpr ImU32 k_splitter_idle_col = IM_COL32(60, 68, 82, 160);
 constexpr ImU32 k_splitter_active_col = IM_COL32(88, 160, 255, 230);
 
 void draw_split_bar(
-    SplitNodeId split_id, TerminalTabId tab_id, SplitAxis axis, float ratio, float total_extent, float cross_extent, UiActions & actions)
+    SplitNodeId split_id, TerminalTabId tab_id, ESplitAxis axis, float ratio, float total_extent, float cross_extent, UiActions & actions)
 {
     const float bar_cross = std::max(1.0f, cross_extent);
     ImVec2 bar_size {k_splitter_thickness, bar_cross};
-    if (axis == SplitAxis::eVertical) { bar_size = ImVec2(bar_cross, k_splitter_thickness); }
+    if (axis == ESplitAxis::Vertical) { bar_size = ImVec2(bar_cross, k_splitter_thickness); }
 
     const std::string btn_id = std::format("##split_{}", split_id);
     const ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -35,13 +35,13 @@ void draw_split_bar(
     float delta_px = 0.0f;
     const ImVec2 delta = ImGui::GetIO().MouseDelta;
     switch (axis) {
-        case SplitAxis::eHorizontal: {
+        case ESplitAxis::Horizontal: {
             if (hovered or active) { ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW); }
             const float cx = pos.x + size.x * 0.5f;
             dl->AddLine(ImVec2(cx, pos.y), ImVec2(cx, pos.y + size.y), col, 2.0f);
             delta_px = delta.x;
         } break;
-        case SplitAxis::eVertical: {
+        case ESplitAxis::Vertical: {
             if (hovered or active) { ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS); }
             const float cy = pos.y + size.y * 0.5f;
             dl->AddLine(ImVec2(pos.x, cy), ImVec2(pos.x + size.x, cy), col, 2.0f);
@@ -75,7 +75,7 @@ void draw_terminal_split_tree(
     }
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const bool horizontal = (node.m_axis == SplitAxis::eHorizontal);
+    const bool horizontal = (node.m_axis == ESplitAxis::Horizontal);
     float total_extent = avail.y;
     float cross_extent = avail.x;
     if (horizontal) {

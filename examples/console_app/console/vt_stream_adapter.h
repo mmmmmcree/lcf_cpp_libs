@@ -23,13 +23,13 @@ public:
     void reset() noexcept;
     void feed(std::string_view raw_bytes);
 private:
-    enum class Mode : std::uint8_t
+    enum class EMode : std::uint8_t
     {
-        eGround = 0,
-        eEscape,
-        eCsi,
-        eOsc,
-        eOscEscape,
+        Ground = 0,
+        Escape,
+        Csi,
+        Osc,
+        OscEscape,
     };
 
     void flushOutputBuffer();
@@ -42,7 +42,7 @@ private:
 private:
     emit_fn_t m_emit_callback {};
     reply_fn_t m_reply_callback {};
-    Mode m_mode = Mode::eGround;
+    EMode m_mode = EMode::Ground;
     std::string m_output_buffer {};
     std::string m_csi_raw {};
     std::array<std::uint16_t, 8> m_csi_params {};
