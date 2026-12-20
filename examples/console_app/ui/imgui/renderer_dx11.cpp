@@ -28,11 +28,11 @@ class Dx11WindowRenderer final : public WindowRenderer
 public:
     ~Dx11WindowRenderer() noexcept override
     {
-        if (m_imgui_ctx) {
-            ImGui::SetCurrentContext(m_imgui_ctx);
+        if (m_imgui_context_p) {
+            ImGui::SetCurrentContext(m_imgui_context_p);
             ImGui_ImplDX11_Shutdown();
-            ImGui::DestroyContext(m_imgui_ctx);
-            m_imgui_ctx = nullptr;
+            ImGui::DestroyContext(m_imgui_context_p);
+            m_imgui_context_p = nullptr;
         }
         m_rtv_uh.reset();
         m_swapchain_uh.reset();
@@ -71,15 +71,15 @@ public:
 
         if (not this->createRenderTarget()) { return false; }
 
-        m_imgui_ctx = ImGui::CreateContext();
-        ImGui::SetCurrentContext(m_imgui_ctx);
+        m_imgui_context_p = ImGui::CreateContext();
+        ImGui::SetCurrentContext(m_imgui_context_p);
         ImGuiViewport * main_viewport = ImGui::GetMainViewport();
         main_viewport->PlatformHandle = main_viewport->PlatformHandleRaw = static_cast<void *>(hwnd);
         init_imgui_style_and_fonts(ImGui::GetIO(), dpi_scale);
         return ImGui_ImplDX11_Init(m_device_uh.get(), m_context_uh.get());
     }
 
-    ImGuiContext * getImGuiContext() const noexcept override { return m_imgui_ctx; }
+    ImGuiContext * getImGuiContext() const noexcept override { return m_imgui_context_p; }
 
     void resize(lcf::win::PixelSize pixel_size) override
     {
@@ -91,12 +91,12 @@ public:
 
     bool beginFrame(float clear_r, float clear_g, float clear_b) override
     {
-        if (not m_rtv_uh or not m_imgui_ctx) { return false; }
+        if (not m_rtv_uh or not m_imgui_context_p) { return false; }
         m_clear_color[0] = clear_r;
         m_clear_color[1] = clear_g;
         m_clear_color[2] = clear_b;
         m_clear_color[3] = 1.0f;
-        ImGui::SetCurrentContext(m_imgui_ctx);
+        ImGui::SetCurrentContext(m_imgui_context_p);
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
         return true;
@@ -104,8 +104,8 @@ public:
 
     void endFrame() override
     {
-        if (not m_rtv_uh or not m_imgui_ctx) { return; }
-        ImGui::SetCurrentContext(m_imgui_ctx);
+        if (not m_rtv_uh or not m_imgui_context_p) { return; }
+        ImGui::SetCurrentContext(m_imgui_context_p);
         ImGui::Render();
         ID3D11RenderTargetView * rtv = m_rtv_uh.get();
         m_context_uh->OMSetRenderTargets(1, &rtv, nullptr);
@@ -127,7 +127,7 @@ private:
     ComUniqueHandle<ID3D11DeviceContext> m_context_uh {};
     ComUniqueHandle<IDXGISwapChain> m_swapchain_uh {};
     ComUniqueHandle<ID3D11RenderTargetView> m_rtv_uh {};
-    ImGuiContext * m_imgui_ctx = nullptr;
+    ImGuiContext * m_imgui_context_p = nullptr;
     float m_clear_color[4] {0.08f, 0.10f, 0.14f, 1.0f};
 };
 

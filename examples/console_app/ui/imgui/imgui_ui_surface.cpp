@@ -82,7 +82,7 @@ public:
 
     void selectTerminalTab(bool focus_canvas) noexcept override
     {
-        m_select_terminal_tab = true;
+        m_pending_select_terminal_tab = true;
         if (focus_canvas) { m_terminal_view.requestFocus(); }
     }
 
@@ -170,8 +170,8 @@ private:
         }
 
         ImGuiTabItemFlags term_flags = ImGuiTabItemFlags_None;
-        if (m_select_terminal_tab) { term_flags = ImGuiTabItemFlags_SetSelected; }
-        m_select_terminal_tab = false;
+        if (m_pending_select_terminal_tab) { term_flags = ImGuiTabItemFlags_SetSelected; }
+        m_pending_select_terminal_tab = false;
         if (ImGui::BeginTabItem("Terminal", nullptr, term_flags)) {
             m_terminal_view.draw(terminal_emulator, terminal_status, is_detached, actions);
             ImGui::EndTabItem();
@@ -196,7 +196,7 @@ private:
     std::unique_ptr<ib::WindowRenderer> m_renderer {};
     ib::ImGuiConsoleView m_console_view {};
     ib::ImGuiTerminalView m_terminal_view {};
-    bool m_select_terminal_tab = false;
+    bool m_pending_select_terminal_tab = false;
 };
 
 } // namespace

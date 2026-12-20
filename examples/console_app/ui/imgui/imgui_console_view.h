@@ -47,8 +47,8 @@ private:
     lcf::console::CompletionResult m_completion {};
     std::array<char, k_input_buffer_bytes> m_input_buffer {};
     std::array<char, k_filter_buffer_bytes> m_filter_buffer {};
-    std::size_t m_selected_candidate = 0;
-    std::optional<std::size_t> m_pending_candidate_apply {};
+    std::size_t m_selected_candidate_index = 0;
+    std::optional<std::size_t> m_pending_candidate_index {};
     GridDimensions m_last_reported_size {};
     bool m_pending_accept_hint = false;
     bool m_pending_clear_input = false;

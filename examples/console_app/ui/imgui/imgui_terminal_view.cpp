@@ -291,13 +291,13 @@ void ImGuiTerminalView::draw(const TerminalEmulator & emulator, const TerminalSt
         this->syncScreen(emulator, status, avail.x, avail.y, cell_w, cell_h, actions.m_terminal);
         if (not status.m_started_once) {
             actions.m_terminal.m_start_default_shell = true;
-            m_focus_next = true;
+            m_focus_canvas_next = true;
         }
 
         const bool canvas_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
         this->handleMouse(actions.m_terminal, canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h, canvas_hovered);
-        if (m_focus_next) {
-            m_focus_next = false;
+        if (m_focus_canvas_next) {
+            m_focus_canvas_next = false;
             this->setFocused(actions.m_terminal, true);
         }
         if (m_focused) {
@@ -330,7 +330,7 @@ void ImGuiTerminalView::drawToolbar(const TerminalStatus & status, bool is_detac
         actions.m_terminal.m_start_default_shell = true;
         m_scroll_offset = 0u;
         this->clearSelection();
-        m_focus_next = true;
+        m_focus_canvas_next = true;
     }
     ImGui::SameLine();
     if (status.m_running) {
@@ -343,20 +343,20 @@ void ImGuiTerminalView::drawToolbar(const TerminalStatus & status, bool is_detac
         actions.m_terminal.m_clear_screen = true;
         m_scroll_offset = 0u;
         this->clearSelection();
-        m_focus_next = true;
+        m_focus_canvas_next = true;
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(not this->hasSelection());
     if (ImGui::Button("Copy")) {
         this->copySelectionToClipboard();
-        m_focus_next = true;
+        m_focus_canvas_next = true;
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Paste")) {
         this->pasteFromClipboard(actions.m_terminal);
         m_scroll_offset = 0u;
-        m_focus_next = true;
+        m_focus_canvas_next = true;
     }
     ImGui::SameLine();
     const char * detach_label = "Pop Out";
@@ -403,9 +403,9 @@ void ImGuiTerminalView::syncScreen(
     float avail_w, float avail_h, float cell_w, float cell_h, TerminalInputActions & terminal_actions)
 {
     const vt::ScreenBufferCapacity cap = emulator.getScreenBufferCapacity();
-    if (not m_reserved and cap.getMaxCols() > 0u and cap.getMaxRows() > 0u) {
+    if (not m_screen_reserved and cap.getMaxCols() > 0u and cap.getMaxRows() > 0u) {
         (void)m_screen.reserve(cap);
-        m_reserved = true;
+        m_screen_reserved = true;
     }
 
     const int max_cols = std::max<int>(20, cap.getMaxCols());
@@ -424,11 +424,11 @@ void ImGuiTerminalView::syncScreen(
         const double now = ImGui::GetTime();
         if (desired != m_measured_size) {
             m_measured_size = desired;
-            m_size_changed_at = now;
+            m_size_changed_at_seconds = now;
         }
         m_pending_size = desired;
         const bool dragging = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        const bool settled = (now - m_size_changed_at) >= k_drag_resize_debounce_seconds;
+        const bool settled = (now - m_size_changed_at_seconds) >= k_drag_resize_debounce_seconds;
         if (not dragging or settled) {
             terminal_actions.m_resize = desired;
             m_committed_size = desired;
@@ -572,16 +572,16 @@ void ImGuiTerminalView::handleMouse(
     }
 
     if (canvas_hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        m_sel_start = cell;
-        m_sel_end = cell;
+        m_selection_start = cell;
+        m_selection_end = cell;
         m_selecting = true;
     }
     if (m_selecting and ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        m_sel_end = cell;
+        m_selection_end = cell;
     }
     if (m_selecting and ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
         m_selecting = false;
-        if (m_sel_start == m_sel_end) { this->clearSelection(); }
+        if (m_selection_start == m_selection_end) { this->clearSelection(); }
     }
     if (canvas_hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         if (this->hasSelection()) {
@@ -688,8 +688,8 @@ void ImGuiTerminalView::setFocused(TerminalInputActions & terminal_actions, bool
 std::pair<vt::GridPosition, vt::GridPosition> ImGuiTerminalView::normalizedSelection() const noexcept
 {
     if (not this->hasSelection()) { return {{0u, 0u}, {0u, 0u}}; }
-    if (*m_sel_start <= *m_sel_end) { return {*m_sel_start, *m_sel_end}; }
-    return {*m_sel_end, *m_sel_start};
+    if (*m_selection_start <= *m_selection_end) { return {*m_selection_start, *m_selection_end}; }
+    return {*m_selection_end, *m_selection_start};
 }
 
 } // namespace lcf::console_app::imgui_backend

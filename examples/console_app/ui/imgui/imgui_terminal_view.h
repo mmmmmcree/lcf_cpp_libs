@@ -19,7 +19,7 @@ class ImGuiTerminalView
 public:
     void draw(const TerminalEmulator & emulator, const TerminalStatus & status, bool is_detached, UiActions & actions);
     void clearFocus(TerminalInputActions & terminal_actions);
-    void requestFocus() noexcept { m_focus_next = true; }
+    void requestFocus() noexcept { m_focus_canvas_next = true; }
     bool wantsKeyboard() const noexcept { return m_focused; }
 private:
     void drawToolbar(const TerminalStatus & status, bool is_detached, UiActions & actions);
@@ -35,26 +35,26 @@ private:
     void copySelectionToClipboard();
     void pasteFromClipboard(TerminalInputActions & terminal_actions);
     void setFocused(TerminalInputActions & terminal_actions, bool focused);
-    bool hasSelection() const noexcept { return m_sel_start.has_value() and m_sel_end.has_value(); }
-    void clearSelection() noexcept { m_sel_start.reset(); m_sel_end.reset(); m_selecting = false; }
+    bool hasSelection() const noexcept { return m_selection_start.has_value() and m_selection_end.has_value(); }
+    void clearSelection() noexcept { m_selection_start.reset(); m_selection_end.reset(); m_selecting = false; }
     std::pair<lcf::vterm::GridPosition, lcf::vterm::GridPosition> normalizedSelection() const noexcept;
 private:
     lcf::vterm::ScreenBuffer m_screen {};
     std::pmr::string m_copy_scratch {};
     std::size_t m_scroll_offset = 0;
-    bool m_reserved = false;
+    bool m_screen_reserved = false;
     bool m_focused = false;
-    bool m_focus_next = false;
+    bool m_focus_canvas_next = false;
     bool m_selecting = false;
-    std::optional<lcf::vterm::GridPosition> m_sel_start {};
-    std::optional<lcf::vterm::GridPosition> m_sel_end {};
+    std::optional<lcf::vterm::GridPosition> m_selection_start {};
+    std::optional<lcf::vterm::GridPosition> m_selection_end {};
     lcf::vterm::GridPosition m_last_mouse_cell {};
     lcf::vterm::MouseButton m_held_mouse_button = lcf::vterm::MouseButton::eNone;
     bool m_has_last_mouse_cell = false;
     lcf::vterm::TerminalSize m_committed_size {0u, 0u};
     lcf::vterm::TerminalSize m_measured_size {0u, 0u};
     std::optional<lcf::vterm::TerminalSize> m_pending_size {};
-    double m_size_changed_at = 0.0;
+    double m_size_changed_at_seconds = 0.0;
 };
 
 } // namespace lcf::console_app::imgui_backend

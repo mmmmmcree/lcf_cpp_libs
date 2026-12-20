@@ -56,10 +56,10 @@ struct wl_egl_window;
 
 struct EglApi
 {
-    void * m_egl_lib = nullptr;
-    void * m_gl_lib = nullptr;
-    void * m_wl_egl_lib = nullptr;
-    void * m_x11_lib = nullptr;
+    void * m_egl_lib_p = nullptr;
+    void * m_gl_lib_p = nullptr;
+    void * m_wl_egl_lib_p = nullptr;
+    void * m_x11_lib_p = nullptr;
 
     EGLDisplay (*get_platform_display)(EGLenum, void *, const EGLAttrib *) = nullptr;
     EGLDisplay (*get_platform_display_ext)(EGLenum, void *, const EGLint *) = nullptr;
@@ -98,59 +98,59 @@ struct EglApi
 
     bool load() noexcept
     {
-        if (m_egl_lib and m_gl_lib) { return true; }
-        m_egl_lib = ::dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
-        if (not m_egl_lib) { m_egl_lib = ::dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL); }
-        m_gl_lib = ::dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
-        if (not m_gl_lib) { m_gl_lib = ::dlopen("libGL.so", RTLD_NOW | RTLD_LOCAL); }
-        if (not m_egl_lib or not m_gl_lib) { return false; }
+        if (m_egl_lib_p and m_gl_lib_p) { return true; }
+        m_egl_lib_p = ::dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (not m_egl_lib_p) { m_egl_lib_p = ::dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL); }
+        m_gl_lib_p = ::dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (not m_gl_lib_p) { m_gl_lib_p = ::dlopen("libGL.so", RTLD_NOW | RTLD_LOCAL); }
+        if (not m_egl_lib_p or not m_gl_lib_p) { return false; }
 
         bool ok = true;
-        ok = load_sym(m_egl_lib, "eglGetDisplay", get_display) and ok;
-        ok = load_sym(m_egl_lib, "eglInitialize", initialize) and ok;
-        ok = load_sym(m_egl_lib, "eglTerminate", terminate) and ok;
-        ok = load_sym(m_egl_lib, "eglBindAPI", bind_api) and ok;
-        ok = load_sym(m_egl_lib, "eglChooseConfig", choose_config) and ok;
-        ok = load_sym(m_egl_lib, "eglCreateContext", create_context) and ok;
-        ok = load_sym(m_egl_lib, "eglDestroyContext", destroy_context) and ok;
-        ok = load_sym(m_egl_lib, "eglCreateWindowSurface", create_window_surface) and ok;
-        ok = load_sym(m_egl_lib, "eglDestroySurface", destroy_surface) and ok;
-        ok = load_sym(m_egl_lib, "eglMakeCurrent", make_current) and ok;
-        ok = load_sym(m_egl_lib, "eglSwapBuffers", swap_buffers) and ok;
-        ok = load_sym(m_egl_lib, "eglSwapInterval", swap_interval) and ok;
-        ok = load_sym(m_egl_lib, "eglGetProcAddress", get_proc_address) and ok;
+        ok = load_sym(m_egl_lib_p, "eglGetDisplay", get_display) and ok;
+        ok = load_sym(m_egl_lib_p, "eglInitialize", initialize) and ok;
+        ok = load_sym(m_egl_lib_p, "eglTerminate", terminate) and ok;
+        ok = load_sym(m_egl_lib_p, "eglBindAPI", bind_api) and ok;
+        ok = load_sym(m_egl_lib_p, "eglChooseConfig", choose_config) and ok;
+        ok = load_sym(m_egl_lib_p, "eglCreateContext", create_context) and ok;
+        ok = load_sym(m_egl_lib_p, "eglDestroyContext", destroy_context) and ok;
+        ok = load_sym(m_egl_lib_p, "eglCreateWindowSurface", create_window_surface) and ok;
+        ok = load_sym(m_egl_lib_p, "eglDestroySurface", destroy_surface) and ok;
+        ok = load_sym(m_egl_lib_p, "eglMakeCurrent", make_current) and ok;
+        ok = load_sym(m_egl_lib_p, "eglSwapBuffers", swap_buffers) and ok;
+        ok = load_sym(m_egl_lib_p, "eglSwapInterval", swap_interval) and ok;
+        ok = load_sym(m_egl_lib_p, "eglGetProcAddress", get_proc_address) and ok;
 
-        (void)load_sym(m_egl_lib, "eglGetPlatformDisplay", get_platform_display);
-        (void)load_sym(m_egl_lib, "eglCreatePlatformWindowSurface", create_platform_window_surface);
+        (void)load_sym(m_egl_lib_p, "eglGetPlatformDisplay", get_platform_display);
+        (void)load_sym(m_egl_lib_p, "eglCreatePlatformWindowSurface", create_platform_window_surface);
         if (get_proc_address) {
             get_platform_display_ext = reinterpret_cast<decltype(get_platform_display_ext)>(get_proc_address("eglGetPlatformDisplayEXT"));
         }
 
-        ok = load_sym(m_gl_lib, "glViewport", gl_viewport) and ok;
-        ok = load_sym(m_gl_lib, "glClearColor", gl_clear_color) and ok;
-        ok = load_sym(m_gl_lib, "glClear", gl_clear) and ok;
+        ok = load_sym(m_gl_lib_p, "glViewport", gl_viewport) and ok;
+        ok = load_sym(m_gl_lib_p, "glClearColor", gl_clear_color) and ok;
+        ok = load_sym(m_gl_lib_p, "glClear", gl_clear) and ok;
         return ok;
     }
 
     bool loadWaylandEgl() noexcept
     {
-        if (m_wl_egl_lib) { return true; }
-        m_wl_egl_lib = ::dlopen("libwayland-egl.so.1", RTLD_NOW | RTLD_LOCAL);
-        if (not m_wl_egl_lib) { m_wl_egl_lib = ::dlopen("libwayland-egl.so", RTLD_NOW | RTLD_LOCAL); }
-        if (not m_wl_egl_lib) { return false; }
-        return load_sym(m_wl_egl_lib, "wl_egl_window_create", wl_egl_window_create)
-            and load_sym(m_wl_egl_lib, "wl_egl_window_destroy", wl_egl_window_destroy)
-            and load_sym(m_wl_egl_lib, "wl_egl_window_resize", wl_egl_window_resize);
+        if (m_wl_egl_lib_p) { return true; }
+        m_wl_egl_lib_p = ::dlopen("libwayland-egl.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (not m_wl_egl_lib_p) { m_wl_egl_lib_p = ::dlopen("libwayland-egl.so", RTLD_NOW | RTLD_LOCAL); }
+        if (not m_wl_egl_lib_p) { return false; }
+        return load_sym(m_wl_egl_lib_p, "wl_egl_window_create", wl_egl_window_create)
+            and load_sym(m_wl_egl_lib_p, "wl_egl_window_destroy", wl_egl_window_destroy)
+            and load_sym(m_wl_egl_lib_p, "wl_egl_window_resize", wl_egl_window_resize);
     }
 
     bool loadX11() noexcept
     {
-        if (m_x11_lib) { return true; }
-        m_x11_lib = ::dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
-        if (not m_x11_lib) { m_x11_lib = ::dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL); }
-        if (not m_x11_lib) { return false; }
-        return load_sym(m_x11_lib, "XOpenDisplay", x_open_display)
-            and load_sym(m_x11_lib, "XCloseDisplay", x_close_display);
+        if (m_x11_lib_p) { return true; }
+        m_x11_lib_p = ::dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (not m_x11_lib_p) { m_x11_lib_p = ::dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL); }
+        if (not m_x11_lib_p) { return false; }
+        return load_sym(m_x11_lib_p, "XOpenDisplay", x_open_display)
+            and load_sym(m_x11_lib_p, "XCloseDisplay", x_close_display);
     }
 };
 
@@ -166,22 +166,22 @@ public:
     ~OpenGlWindowRenderer() noexcept override
     {
         auto & api = egl_api();
-        if (m_imgui_ctx) {
+        if (m_imgui_context_p) {
             if (m_egl_display != k_egl_no_display and m_egl_context != k_egl_no_context and m_egl_surface != k_egl_no_surface) {
                 (void)api.make_current(m_egl_display, m_egl_surface, m_egl_surface, m_egl_context);
             }
-            ImGui::SetCurrentContext(m_imgui_ctx);
+            ImGui::SetCurrentContext(m_imgui_context_p);
             ImGui_ImplOpenGL3_Shutdown();
-            ImGui::DestroyContext(m_imgui_ctx);
-            m_imgui_ctx = nullptr;
+            ImGui::DestroyContext(m_imgui_context_p);
+            m_imgui_context_p = nullptr;
         }
         if (m_egl_display != k_egl_no_display) {
             (void)api.make_current(m_egl_display, k_egl_no_surface, k_egl_no_surface, k_egl_no_context);
             if (m_egl_surface != k_egl_no_surface) { (void)api.destroy_surface(m_egl_display, m_egl_surface); }
             if (m_egl_context != k_egl_no_context) { (void)api.destroy_context(m_egl_display, m_egl_context); }
         }
-        if (m_wl_egl_window and api.wl_egl_window_destroy) { api.wl_egl_window_destroy(m_wl_egl_window); }
-        if (m_x11_display and api.x_close_display) { (void)api.x_close_display(m_x11_display); }
+        if (m_wl_egl_window_p and api.wl_egl_window_destroy) { api.wl_egl_window_destroy(m_wl_egl_window_p); }
+        if (m_x11_display_p and api.x_close_display) { (void)api.x_close_display(m_x11_display_p); }
     }
 
     bool init(const lcf::win::platform::WindowHandle & handle, lcf::win::PixelSize pixel_size, float dpi_scale)
@@ -228,13 +228,13 @@ public:
                 if (dpy == k_egl_no_display) { dpy = api.get_display(native.getDisplay()); }
                 if (not choose_and_init_display(dpy)) { return false; }
 
-                m_wl_egl_window = api.wl_egl_window_create(native.getSurface(), static_cast<int>(m_width), static_cast<int>(m_height));
-                if (not m_wl_egl_window) { return false; }
+                m_wl_egl_window_p = api.wl_egl_window_create(native.getSurface(), static_cast<int>(m_width), static_cast<int>(m_height));
+                if (not m_wl_egl_window_p) { return false; }
                 if (api.create_platform_window_surface) {
-                    m_egl_surface = api.create_platform_window_surface(m_egl_display, config, m_wl_egl_window, nullptr);
+                    m_egl_surface = api.create_platform_window_surface(m_egl_display, config, m_wl_egl_window_p, nullptr);
                 }
                 if (m_egl_surface == k_egl_no_surface) {
-                    m_egl_surface = api.create_window_surface(m_egl_display, config, reinterpret_cast<EGLNativeWindowType>(m_wl_egl_window), nullptr);
+                    m_egl_surface = api.create_window_surface(m_egl_display, config, reinterpret_cast<EGLNativeWindowType>(m_wl_egl_window_p), nullptr);
                 }
                 return m_egl_surface != k_egl_no_surface;
             } else {
@@ -261,10 +261,10 @@ public:
                     if (m_egl_surface != k_egl_no_surface) { return true; }
                 }
                 if (not api.loadX11()) { return false; }
-                m_x11_display = api.x_open_display(nullptr);
-                if (not m_x11_display) { return false; }
-                if (api.get_platform_display) { dpy = api.get_platform_display(k_egl_platform_x11_khr, m_x11_display, nullptr); }
-                else { dpy = api.get_display(m_x11_display); }
+                m_x11_display_p = api.x_open_display(nullptr);
+                if (not m_x11_display_p) { return false; }
+                if (api.get_platform_display) { dpy = api.get_platform_display(k_egl_platform_x11_khr, m_x11_display_p, nullptr); }
+                else { dpy = api.get_display(m_x11_display_p); }
                 if (not choose_and_init_display(dpy)) { return false; }
                 m_egl_surface = api.create_window_surface(
                     m_egl_display, config, static_cast<EGLNativeWindowType>(native.getWindow()), nullptr);
@@ -290,13 +290,13 @@ public:
         if (api.make_current(m_egl_display, m_egl_surface, m_egl_surface, m_egl_context) != k_egl_true) { return false; }
         (void)api.swap_interval(m_egl_display, 1);
 
-        m_imgui_ctx = ImGui::CreateContext();
-        ImGui::SetCurrentContext(m_imgui_ctx);
+        m_imgui_context_p = ImGui::CreateContext();
+        ImGui::SetCurrentContext(m_imgui_context_p);
         init_imgui_style_and_fonts(ImGui::GetIO(), dpi_scale);
         return ImGui_ImplOpenGL3_Init(glsl_version);
     }
 
-    ImGuiContext * getImGuiContext() const noexcept override { return m_imgui_ctx; }
+    ImGuiContext * getImGuiContext() const noexcept override { return m_imgui_context_p; }
 
     void resize(lcf::win::PixelSize pixel_size) override
     {
@@ -304,20 +304,20 @@ public:
         m_width = pixel_size.getWidth();
         m_height = pixel_size.getHeight();
         auto & api = egl_api();
-        if (m_wl_egl_window and api.wl_egl_window_resize) {
-            api.wl_egl_window_resize(m_wl_egl_window, static_cast<int>(m_width), static_cast<int>(m_height), 0, 0);
+        if (m_wl_egl_window_p and api.wl_egl_window_resize) {
+            api.wl_egl_window_resize(m_wl_egl_window_p, static_cast<int>(m_width), static_cast<int>(m_height), 0, 0);
         }
     }
 
     bool beginFrame(float clear_r, float clear_g, float clear_b) override
     {
-        if (not m_imgui_ctx or m_egl_display == k_egl_no_display) { return false; }
+        if (not m_imgui_context_p or m_egl_display == k_egl_no_display) { return false; }
         auto & api = egl_api();
         if (api.make_current(m_egl_display, m_egl_surface, m_egl_surface, m_egl_context) != k_egl_true) { return false; }
         m_clear_r = clear_r;
         m_clear_g = clear_g;
         m_clear_b = clear_b;
-        ImGui::SetCurrentContext(m_imgui_ctx);
+        ImGui::SetCurrentContext(m_imgui_context_p);
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
         return true;
@@ -325,10 +325,10 @@ public:
 
     void endFrame() override
     {
-        if (not m_imgui_ctx or m_egl_display == k_egl_no_display) { return; }
+        if (not m_imgui_context_p or m_egl_display == k_egl_no_display) { return; }
         auto & api = egl_api();
         if (api.make_current(m_egl_display, m_egl_surface, m_egl_surface, m_egl_context) != k_egl_true) { return; }
-        ImGui::SetCurrentContext(m_imgui_ctx);
+        ImGui::SetCurrentContext(m_imgui_context_p);
         ImGui::Render();
         api.gl_viewport(0, 0, static_cast<std::int32_t>(m_width), static_cast<std::int32_t>(m_height));
         api.gl_clear_color(m_clear_r, m_clear_g, m_clear_b, 1.0f);
@@ -340,14 +340,14 @@ private:
     EGLDisplay m_egl_display = k_egl_no_display;
     EGLSurface m_egl_surface = k_egl_no_surface;
     EGLContext m_egl_context = k_egl_no_context;
-    wl_egl_window * m_wl_egl_window = nullptr;
-    void * m_x11_display = nullptr;
+    wl_egl_window * m_wl_egl_window_p = nullptr;
+    void * m_x11_display_p = nullptr;
     std::uint32_t m_width = 1u;
     std::uint32_t m_height = 1u;
     float m_clear_r = 0.08f;
     float m_clear_g = 0.10f;
     float m_clear_b = 0.14f;
-    ImGuiContext * m_imgui_ctx = nullptr;
+    ImGuiContext * m_imgui_context_p = nullptr;
 };
 
 } // namespace

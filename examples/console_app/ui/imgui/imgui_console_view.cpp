@@ -246,20 +246,20 @@ void ImGuiConsoleView::drawCompletionBar()
     const auto candidates = m_completion.getCandidates();
     const std::size_t visible_count = std::min(candidates.size(), k_max_visible_candidates);
     const auto visible_candidates = candidates.first(visible_count);
-    m_selected_candidate = std::min(m_selected_candidate, candidates.size() - 1u);
+    m_selected_candidate_index = std::min(m_selected_candidate_index, candidates.size() - 1u);
     const float desc_column_x = compute_description_column_x(visible_candidates, ImGui::GetCursorPosX());
 
     for (std::size_t i = 0u; i < visible_count; ++i) {
         const con::CompletionCandidate & cand = visible_candidates[i];
-        const bool is_selected = (i == m_selected_candidate);
+        const bool is_selected = (i == m_selected_candidate_index);
         ImVec4 text_color = k_candidate_label_color;
         if (is_selected) { text_color = k_candidate_selected_color; }
         ImGui::PushID(static_cast<int>(i));
         ImGui::PushStyleColor(ImGuiCol_Text, text_color);
         const std::string_view label = cand.getLabel();
         if (ImGui::Selectable(std::string {label}.c_str(), is_selected, ImGuiSelectableFlags_AllowOverlap)) {
-            m_selected_candidate = i;
-            m_pending_candidate_apply = i;
+            m_selected_candidate_index = i;
+            m_pending_candidate_index = i;
             m_focus_input_next = true;
         }
         ImGui::PopStyleColor();
@@ -344,7 +344,7 @@ void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view pro
         console_actions.m_submit_line.emplace(typed_text);
         m_input_buffer[0] = '\0';
         m_completion = {};
-        m_selected_candidate = 0u;
+        m_selected_candidate_index = 0u;
         m_completion_dismissed = false;
         m_focus_input_next = true;
     }
@@ -368,11 +368,11 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
             console.applyAction(con::EditAction::eClear);
             sync_console_to_imgui(data, console);
             m_completion = {};
-            m_selected_candidate = 0u;
+            m_selected_candidate_index = 0u;
             return 0;
         }
-        if (m_pending_candidate_apply.has_value()) {
-            const std::size_t index = *std::exchange(m_pending_candidate_apply, std::nullopt);
+        if (m_pending_candidate_index.has_value()) {
+            const std::size_t index = *std::exchange(m_pending_candidate_index, std::nullopt);
             this->applyCandidate(data, console, index);
             return 0;
         }
@@ -394,7 +394,7 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
             return 0;
         }
         if (not m_completion.getCandidates().empty()) {
-            const std::size_t index = std::min(m_selected_candidate, m_completion.getCandidates().size() - 1u);
+            const std::size_t index = std::min(m_selected_candidate_index, m_completion.getCandidates().size() - 1u);
             this->applyCandidate(data, console, index);
             return 0;
         }
@@ -411,9 +411,9 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
         const auto candidates = m_completion.getCandidates();
         if (not m_completion_dismissed and candidates.size() > 1u) {
             if (data.EventKey == ImGuiKey_UpArrow) {
-                m_selected_candidate = (m_selected_candidate + candidates.size() - 1u) % candidates.size();
+                m_selected_candidate_index = (m_selected_candidate_index + candidates.size() - 1u) % candidates.size();
             } else {
-                m_selected_candidate = (m_selected_candidate + 1u) % candidates.size();
+                m_selected_candidate_index = (m_selected_candidate_index + 1u) % candidates.size();
             }
             return 0;
         }
@@ -423,7 +423,7 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
         sync_console_to_imgui(data, console);
         m_cursor_at_end = (data.CursorPos == data.BufTextLen);
         m_completion = {};
-        m_selected_candidate = 0u;
+        m_selected_candidate_index = 0u;
     }
     return 0;
 }
@@ -431,7 +431,7 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
 void ImGuiConsoleView::refreshCompletions(con::Console & console)
 {
     m_completion = console.queryCompletions();
-    m_selected_candidate = 0u;
+    m_selected_candidate_index = 0u;
     m_completion_dismissed = false;
 }
 
@@ -449,8 +449,8 @@ std::string_view ImGuiConsoleView::activeGhostHint(std::string_view input_text) 
 {
     if (m_completion_dismissed or not m_cursor_at_end or input_text.empty()) { return {}; }
     const auto candidates = m_completion.getCandidates();
-    if (m_selected_candidate < candidates.size()) {
-        const con::CompletionCandidate & cand = candidates[m_selected_candidate];
+    if (m_selected_candidate_index < candidates.size()) {
+        const con::CompletionCandidate & cand = candidates[m_selected_candidate_index];
         if (cand.getReplaceEnd() == input_text.size() and cand.getReplaceBegin() <= input_text.size()) {
             const std::string_view typed_token = input_text.substr(cand.getReplaceBegin());
             const std::string_view insert_text = cand.getInsertText();
