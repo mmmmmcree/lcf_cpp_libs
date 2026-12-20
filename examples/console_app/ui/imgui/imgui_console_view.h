@@ -9,27 +9,40 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <string>
+#include <string_view>
+
+struct ImGuiInputTextCallbackData;
+
+namespace lcf::console_app { struct UiActions; }
 
 namespace lcf::console_app::imgui_backend {
 
 inline constexpr std::size_t k_input_buffer_bytes = 1024u;
 inline constexpr std::size_t k_filter_buffer_bytes = 128u;
 
-struct ConsoleViewActions
-{
-    bool m_request_toggle_detach = false;
-    bool m_request_close_overlay = false;
-    bool m_stop_pty = false;
-    bool m_kill_pty = false;
-    std::optional<lcf::pty::TerminalSize> m_pty_resize {};
-};
-
+// Dear ImGui view over lcf::console::Console: reads styled lines via revision-gated ReadBuffer
+// (skips locking when unchanged) and feeds line-editing / completion requests back into Console.
 class ImGuiConsoleView
 {
 public:
-    ConsoleViewActions draw(
-        lcf::console::Console & console, const PtyViewStatus & pty_status, bool is_detached);
+    void draw(lcf::console::Console & console, const PtyViewStatus & pty_status, bool is_detached, UiActions & actions);
+private:
+    struct InputCallbackContext
+    {
+        ImGuiConsoleView * m_view_p = nullptr;
+        lcf::console::Console * m_console_p = nullptr;
+    };
+
+    static int on_input_callback(ImGuiInputTextCallbackData * data);
+
+    void drawToolbar(lcf::console::Console & console, const PtyViewStatus & pty_status, bool is_detached, UiActions & actions);
+    lcf::pty::TerminalSize drawOutputRegion(float footer_height);
+    void drawCompletionBar();
+    void drawInputBar(lcf::console::Console & console, std::string_view prompt, bool pty_running);
+    int handleInputCallback(ImGuiInputTextCallbackData & data, lcf::console::Console & console);
+    void refreshCompletions(lcf::console::Console & console);
+    void applyCandidate(ImGuiInputTextCallbackData & data, lcf::console::Console & console, std::size_t index);
+    std::string_view activeGhostHint(std::string_view input_text) const noexcept;
 private:
     lcf::console::ReadBuffer m_read_buffer {};
     lcf::console::CompletionResult m_completion {};

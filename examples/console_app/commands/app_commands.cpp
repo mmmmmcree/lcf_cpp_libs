@@ -1,9 +1,11 @@
 #include "commands/app_commands.h"
 
+#include "pty/pty_runner.h"
+#include "terminal/terminal_session.h"
+
 #include <cli/tokenizer.h>
 #include <log/log.h>
 
-#include <algorithm>
 #include <array>
 #include <expected>
 #include <filesystem>
@@ -80,8 +82,7 @@ void dispatch_log_message(std::string_view level, std::string_view message)
     else { log::info("{}", message); }
 }
 
-std::expected<void, std::string> validate_int_range(
-    std::string_view raw, int min_val, int max_val, std::string_view name)
+std::expected<void, std::string> validate_int_range(std::string_view raw, int min_val, int max_val, std::string_view name)
 {
     const auto parsed = cli::utils::value_traits<int>::parse(raw);
     if (not parsed or *parsed < min_val or *parsed > max_val) {
@@ -110,8 +111,7 @@ std::vector<std::string> split_attach_args(std::string_view raw_args)
     return out;
 }
 
-void append_cli_completions(
-    const cli::CompletionResult & cli_res, con::CompletionResult & out)
+void append_cli_completions(const cli::CompletionResult & cli_res, con::CompletionResult & out)
 {
     out.m_candidates.reserve(cli_res.getCandidates().size());
     for (const cli::CompletionCandidate & cand : cli_res.getCandidates()) {
@@ -140,15 +140,18 @@ void append_history_hint(
 
 } // namespace
 
-void AppCommands::init(const con::Console & console, CommandCallbacks callbacks)
+void AppCommands::init(AppHost host)
 {
-    m_callbacks = std::move(callbacks);
-    m_history_buffer.reserve(console.getHistoryBufferCapacity());
+    m_pty_p = &host.m_pty;
+    m_terminal_p = &host.m_terminal;
+    m_request_quit = std::move(host.m_request_quit);
+    m_run_progress = std::move(host.m_run_progress);
+    m_history_buffer.reserve(host.m_console.getHistoryBufferCapacity());
 
     auto & registry = m_registry.emplace(
         cli::RegistryOptions {}
             .setName("console_app")
-            .setDescription("Interactive developer console powered by lcf::console + lcf::cli + lcf::log + lcf::pty + lcf::win.")
+            .setDescription("Interactive developer console powered by lcf::console + lcf::cli + lcf::log + lcf::pty + lcf::vterm + lcf::win.")
             .setMemoryResource(m_arena));
     registry.getRoot().setRequireSubcommand(true);
 
@@ -196,7 +199,7 @@ void AppCommands::init(const con::Console & console, CommandCallbacks callbacks)
     progress_cmd.addOption("-d,--delay-ms", m_progress_delay_ms, "Delay between steps in ms")
         .setValidator([](std::string_view raw) { return validate_int_range(raw, 0, 1000, "delay-ms"); });
     progress_cmd.setCallback([this] {
-        if (m_callbacks.m_run_progress) { m_callbacks.m_run_progress(m_progress_steps, m_progress_delay_ms); }
+        if (m_run_progress) { m_run_progress(m_progress_steps, m_progress_delay_ms); }
     });
 
     this->registerPtyCommands(registry);
@@ -209,7 +212,7 @@ void AppCommands::init(const con::Console & console, CommandCallbacks callbacks)
         .setCallback([this] {
             log::info("Shutdown requested from CLI.");
             m_quit_requested = true;
-            if (m_callbacks.m_request_quit) { m_callbacks.m_request_quit(); }
+            if (m_request_quit) { m_request_quit(); }
         });
 }
 
@@ -218,9 +221,7 @@ void AppCommands::registerPtyCommands(cli::CommandRegistry & registry)
     auto run_cmd = registry.addCommand("/run", "Run a shell command inside lcf::pty (shorthand: !<cmd>)");
     run_cmd.addAlias("/sh");
     run_cmd.addPositional("command", m_shell_command, "Shell command line").setRequired(true).setRestOfLine(true);
-    run_cmd.setCallback([this] {
-        if (m_callbacks.m_run_shell) { m_callbacks.m_run_shell(m_shell_command); }
-    });
+    run_cmd.setCallback([this] { m_pty_p->runShellCommand(m_shell_command); });
 
     auto attach_cmd = registry.addCommand("/attach", "Attach an interactive process or REPL via lcf::pty");
     attach_cmd.addPositional("program", m_attach_program, "Executable name or path")
@@ -238,31 +239,29 @@ void AppCommands::registerPtyCommands(cli::CommandRegistry & registry)
         });
     attach_cmd.addPositional("args", m_attach_args, "Optional arguments").setRestOfLine(true);
     attach_cmd.setCallback([this] {
-        if (not m_callbacks.m_attach_process) { return; }
         const std::vector<std::string> args = split_attach_args(m_attach_args);
-        const std::string label = m_attach_args.empty()
-            ? m_attach_program
-            : std::format("{} {}", m_attach_program, m_attach_args);
-        m_callbacks.m_attach_process(m_attach_program, args, label);
+        std::string label = m_attach_program;
+        if (not m_attach_args.empty()) { label = std::format("{} {}", m_attach_program, m_attach_args); }
+        m_pty_p->attachProcess(m_attach_program, args, label);
     });
 
     registry.addCommand("/detach", "Stop and detach the active PTY process")
         .addAlias("/kill")
         .setCallback([this] {
-            if (not m_callbacks.m_is_pty_running or not m_callbacks.m_is_pty_running()) {
+            if (not m_pty_p->isRunning()) {
                 log::info("No PTY process is currently running.");
                 return;
             }
-            if (m_callbacks.m_detach_pty) { m_callbacks.m_detach_pty(); }
+            m_pty_p->detach();
         });
 
     registry.addCommand("/eof", "Send Ctrl+D (EOF) to the active PTY process")
         .setCallback([this] {
-            if (not m_callbacks.m_is_pty_running or not m_callbacks.m_is_pty_running()) {
+            if (not m_pty_p->isRunning()) {
                 log::info("No PTY process is currently running.");
                 return;
             }
-            if (m_callbacks.m_send_pty_eof) { m_callbacks.m_send_pty_eof(); }
+            (void)m_pty_p->sendEof();
         });
 
     auto cd_cmd = registry.addCommand("/cd", "Change working directory for PTY commands");
@@ -272,11 +271,11 @@ void AppCommands::registerPtyCommands(cli::CommandRegistry & registry)
         });
     cd_cmd.setCallback([this] {
         if (m_cd_target.empty()) {
-            if (m_callbacks.m_get_cwd) { log::info("cwd: {}", m_callbacks.m_get_cwd()); }
+            log::info("cwd: {}", m_pty_p->getWorkingDirectory());
             return;
         }
-        if (not m_callbacks.m_set_cwd) { return; }
-        if (const auto updated = m_callbacks.m_set_cwd(m_cd_target)) {
+        if (const auto updated = m_pty_p->setWorkingDirectory(m_cd_target)) {
+            m_terminal_p->setWorkingDirectory(*updated);
             log::info("cwd: {}", *updated);
         } else {
             log::warn("{}", updated.error());
@@ -284,38 +283,34 @@ void AppCommands::registerPtyCommands(cli::CommandRegistry & registry)
     });
 
     registry.addCommand("/pwd", "Print current PTY working directory")
-        .setCallback([this] {
-            if (m_callbacks.m_get_cwd) { log::info("cwd: {}", m_callbacks.m_get_cwd()); }
-        });
+        .setCallback([this] { log::info("cwd: {}", m_pty_p->getWorkingDirectory()); });
 }
 
 bool AppCommands::executeLine(std::string_view line)
 {
     if (line.empty()) {
-        if (m_callbacks.m_is_pty_running and m_callbacks.m_is_pty_running() and m_callbacks.m_send_pty_line) {
-            m_callbacks.m_send_pty_line(line);
-        }
+        if (m_pty_p->isRunning()) { (void)m_pty_p->writeLine(line); }
         return true;
     }
 
     if (line.front() == '/') {
         m_quit_requested = false;
-        m_attach_args.clear();
-        m_cd_target.clear();
+        // lcf::cli automatically restores every bound variable to its initial default before each parse.
         const auto result = m_registry->parseLine(line);
         if (not result) { log::warn("{}", result.error().getMessage()); return true; }
         if (result->isHelpRequested()) { log::info("\n{}", result->getHelpText()); return true; }
         return not m_quit_requested;
     }
 
-    if (m_callbacks.m_is_pty_running and m_callbacks.m_is_pty_running()) {
-        if (m_callbacks.m_send_pty_line) { m_callbacks.m_send_pty_line(line); }
+    if (m_pty_p->isRunning()) {
+        (void)m_pty_p->writeLine(line);
         return true;
     }
 
     if (line.front() == '!') {
-        const std::string_view cmd = trim_leading_spaces(line.substr(1u));
-        if (not cmd.empty() and m_callbacks.m_run_shell) { m_callbacks.m_run_shell(cmd); }
+        if (const std::string_view cmd = trim_leading_spaces(line.substr(1u)); not cmd.empty()) {
+            m_pty_p->runShellCommand(cmd);
+        }
         return true;
     }
 
@@ -360,12 +355,13 @@ void AppCommands::completeBangCommand(std::string_view prefix, con::CompletionRe
 
 void AppCommands::completeDirectoryArg(std::string_view prefix, std::vector<cli::CompletionCandidate> & out) const
 {
-    if (not m_callbacks.m_get_cwd) { return; }
-    const fs::path base = m_callbacks.m_get_cwd();
+    const fs::path base = m_pty_p->getWorkingDirectory();
     const fs::path partial {prefix};
-    const fs::path parent_rel = partial.has_parent_path() ? partial.parent_path() : fs::path {};
+    fs::path parent_rel {};
+    if (partial.has_parent_path()) { parent_rel = partial.parent_path(); }
     const std::string leaf_prefix = partial.filename().string();
-    const fs::path scan_dir = partial.is_absolute() ? parent_rel : (base / parent_rel);
+    fs::path scan_dir = base / parent_rel;
+    if (partial.is_absolute()) { scan_dir = parent_rel; }
 
     std::error_code ec;
     if (not fs::is_directory(scan_dir, ec)) { return; }
@@ -374,7 +370,8 @@ void AppCommands::completeDirectoryArg(std::string_view prefix, std::vector<cli:
         if (not entry.is_directory(ec)) { continue; }
         const std::string name = entry.path().filename().string();
         if (not name.starts_with(leaf_prefix)) { continue; }
-        const fs::path candidate_path = parent_rel.empty() ? fs::path {name} : (parent_rel / name);
+        fs::path candidate_path {name};
+        if (not parent_rel.empty()) { candidate_path = parent_rel / name; }
         out.push_back(cli::CompletionCandidate {
             .m_insert_text = candidate_path.generic_string(),
             .m_label = name + "/",

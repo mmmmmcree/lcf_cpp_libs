@@ -37,7 +37,8 @@ bool PtyRunner::init(con::Console & console, pty::utils::AnyWakeableRef ui_wake)
 
     std::error_code fs_ec;
     const fs::path current = fs::current_path(fs_ec);
-    m_working_directory = fs_ec ? std::string {"."} : current.string();
+    if (fs_ec) { m_working_directory = "."; }
+    else { m_working_directory = current.string(); }
 
     pty::PseudoTerminalOptions options;
     options.setInitialSize(m_size);
@@ -101,9 +102,11 @@ void PtyRunner::attachProcess(std::string_view program, std::span<const std::str
     options.setProgram(program).setWorkingDirectory(this->getWorkingDirectory()).setSize(this->getStatus().m_size);
     for (const std::string & arg : args) { options.addArg(arg); }
 
+    std::string request_label {label};
+    if (request_label.empty()) { request_label.assign(program); }
     SpawnRequest request {
         .m_options = std::move(options),
-        .m_label = label.empty() ? std::string {program} : std::string {label},
+        .m_label = std::move(request_label),
         .m_attached_repl = true,
     };
     this->postRequest(std::move(request));
@@ -154,7 +157,7 @@ void PtyRunner::resize(pty::TerminalSize size)
 {
     if (size.isEmpty()) { return; }
     {
-        std::scoped_lock lock {m_state_mutex};
+        std::scoped_lock lock {m_mutex};
         if (m_size == size) { return; }
         m_size = size;
     }
@@ -165,7 +168,8 @@ std::expected<std::string, std::string> PtyRunner::setWorkingDirectory(std::stri
 {
     const fs::path base = this->getWorkingDirectory();
     const fs::path requested {path};
-    const fs::path candidate = requested.is_absolute() ? requested : (base / requested);
+    fs::path candidate = base / requested;
+    if (requested.is_absolute()) { candidate = requested; }
 
     std::error_code ec;
     const fs::path resolved = fs::weakly_canonical(candidate, ec);
@@ -175,7 +179,7 @@ std::expected<std::string, std::string> PtyRunner::setWorkingDirectory(std::stri
 
     std::string normalized = resolved.string();
     {
-        std::scoped_lock lock {m_state_mutex};
+        std::scoped_lock lock {m_mutex};
         m_working_directory = normalized;
     }
     this->notifyUi();
@@ -184,13 +188,13 @@ std::expected<std::string, std::string> PtyRunner::setWorkingDirectory(std::stri
 
 std::string PtyRunner::getWorkingDirectory() const
 {
-    std::scoped_lock lock {m_state_mutex};
+    std::scoped_lock lock {m_mutex};
     return m_working_directory;
 }
 
 PtyViewStatus PtyRunner::getStatus() const
 {
-    std::scoped_lock lock {m_state_mutex};
+    std::scoped_lock lock {m_mutex};
     const bool running = m_running.load(std::memory_order_acquire);
     double elapsed = 0.0;
     if (running) {
@@ -208,17 +212,16 @@ PtyViewStatus PtyRunner::getStatus() const
 
 std::optional<pty::ExitStatus> PtyRunner::getLastExitStatus() const noexcept
 {
-    std::scoped_lock lock {m_state_mutex};
+    std::scoped_lock lock {m_mutex};
     return m_last_exit_status;
 }
 
 bool PtyRunner::waitForIdle(std::chrono::milliseconds timeout)
 {
-    std::unique_lock lock {m_state_mutex};
+    std::unique_lock lock {m_mutex};
     return m_idle_cv.wait_for(lock, timeout, [this] {
-        std::scoped_lock req_lock {m_request_mutex};
-        return not m_running.load(std::memory_order_acquire) and not m_request_in_flight and
-            std::holds_alternative<std::monostate>(m_pending_request);
+        return not m_running.load(std::memory_order_acquire) and not m_request_in_flight
+            and std::holds_alternative<std::monostate>(m_pending_request);
     });
 }
 
@@ -237,7 +240,7 @@ void PtyRunner::processPendingRequest()
 {
     PendingRequest request {};
     {
-        std::scoped_lock lock {m_request_mutex};
+        std::scoped_lock lock {m_mutex};
         request = std::exchange(m_pending_request, std::monostate {});
         m_request_in_flight = not std::holds_alternative<std::monostate>(request);
     }
@@ -248,7 +251,7 @@ void PtyRunner::processPendingRequest()
     }
     if (not std::holds_alternative<std::monostate>(request)) {
         {
-            std::scoped_lock lock {m_request_mutex};
+            std::scoped_lock lock {m_mutex};
             m_request_in_flight = false;
         }
         m_idle_cv.notify_all();
@@ -259,7 +262,7 @@ void PtyRunner::executeSpawn(const SpawnRequest & request)
 {
     m_adapter.reset();
     {
-        std::scoped_lock lock {m_state_mutex};
+        std::scoped_lock lock {m_mutex};
         m_last_exit_status.reset();
     }
 
@@ -274,7 +277,7 @@ void PtyRunner::executeSpawn(const SpawnRequest & request)
     }
 
     {
-        std::scoped_lock lock {m_state_mutex};
+        std::scoped_lock lock {m_mutex};
         m_label = request.m_label;
         m_attached_repl = request.m_attached_repl;
         m_started_at = std::chrono::steady_clock::now();
@@ -299,7 +302,7 @@ void PtyRunner::executeDetach()
     m_terminal.close();
     std::string label;
     {
-        std::scoped_lock lock {m_state_mutex};
+        std::scoped_lock lock {m_mutex};
         label = m_label;
         m_running.store(false, std::memory_order_release);
         m_attached_repl = false;
@@ -322,7 +325,7 @@ void PtyRunner::onPtyExit(pty::ExitStatus status)
     double elapsed = 0.0;
     std::string label;
     {
-        std::scoped_lock lock {m_state_mutex};
+        std::scoped_lock lock {m_mutex};
         elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_started_at).count();
         label = m_label;
         m_last_exit_status = status;
@@ -331,7 +334,8 @@ void PtyRunner::onPtyExit(pty::ExitStatus status)
     }
     if (m_console_p) {
         (void)m_console_p->setInputPrompt(k_default_prompt);
-        const auto kind = (status.getCode() == 0) ? con::StreamKind::eSystem : con::StreamKind::eStderr;
+        con::StreamKind kind = con::StreamKind::eStderr;
+        if (status.getCode() == 0) { kind = con::StreamKind::eSystem; }
         m_console_p->writeLine(kind, std::format("[pty] {} exited with code {} ({:.2f}s)", label, status.getCode(), elapsed));
     }
     m_idle_cv.notify_all();
@@ -341,7 +345,7 @@ void PtyRunner::onPtyExit(pty::ExitStatus status)
 void PtyRunner::postRequest(PendingRequest request)
 {
     {
-        std::scoped_lock lock {m_request_mutex};
+        std::scoped_lock lock {m_mutex};
         m_pending_request = std::move(request);
     }
     m_terminal.wake();

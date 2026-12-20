@@ -1,5 +1,7 @@
 #include "imgui_terminal_view.h"
 
+#include "ui/ui_backend.h"
+
 #include <imgui.h>
 #include <vterm/config/defaults.h>
 #include <vterm/utils/color.h>
@@ -90,7 +92,8 @@ ResolvedCellColors resolve_cell_colors(const vt::TextStyle & style) noexcept
     }
     if (style.isInverse()) { std::swap(fg, bg); }
 
-    const std::uint8_t fg_alpha = style.isDim() ? 150u : 255u;
+    std::uint8_t fg_alpha = 255u;
+    if (style.isDim()) { fg_alpha = 150u; }
     const bool has_custom_bg = style.isInverse() or not style.getBackground().isDefault();
     return ResolvedCellColors {
         .m_fg = to_col32(fg, fg_alpha),
@@ -216,10 +219,11 @@ void draw_row_selection(
     float origin_x, float row_y, float cell_w, float cell_h) noexcept
 {
     if (row < sel_start.getRow() or row > sel_end.getRow() or cols == 0u) { return; }
-    const std::uint16_t col_from = (row == sel_start.getRow()) ? sel_start.getCol() : 0u;
-    const std::uint16_t col_to = (row == sel_end.getRow())
-        ? std::min<std::uint16_t>(sel_end.getCol(), static_cast<std::uint16_t>(cols - 1u))
-        : static_cast<std::uint16_t>(cols - 1u);
+    std::uint16_t col_from = 0u;
+    if (row == sel_start.getRow()) { col_from = sel_start.getCol(); }
+    const auto last_col = static_cast<std::uint16_t>(cols - 1u);
+    std::uint16_t col_to = last_col;
+    if (row == sel_end.getRow()) { col_to = std::min<std::uint16_t>(sel_end.getCol(), last_col); }
     if (col_from > col_to) { return; }
 
     const float x0 = origin_x + static_cast<float>(col_from) * cell_w;
@@ -239,7 +243,8 @@ void draw_row_glyphs(
 
         const ResolvedCellColors colors = resolve_cell_colors(style);
         const float x = origin_x + static_cast<float>(col) * cell_w;
-        const float span_w = (cell.isWideLead() ? 2.0f : 1.0f) * cell_w;
+        float span_w = cell_w;
+        if (cell.isWideLead()) { span_w = 2.0f * cell_w; }
         const char32_t cp = cell.getCodepoint();
 
         if (cp != U' ' and cp != 0u) {
@@ -264,9 +269,8 @@ void draw_row_glyphs(
 
 } // namespace
 
-TerminalViewActions ImGuiTerminalView::draw(TerminalSession & session, bool is_detached)
+void ImGuiTerminalView::draw(TerminalSession & session, bool is_detached, UiActions & actions)
 {
-    TerminalViewActions actions {};
     const TerminalViewStatus status = session.getStatus();
 
     this->drawToolbar(session, status, is_detached, actions);
@@ -311,12 +315,11 @@ TerminalViewActions ImGuiTerminalView::draw(TerminalSession & session, bool is_d
         this->drawGrid(canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h);
         this->drawCursor(canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h);
         draw_list->PopClipRect();
-        draw_list->AddRect(
-            canvas_min, canvas_max, m_focused ? k_border_focused_col32 : k_border_unfocused_col32, 2.0f, 0, 1.0f);
+        ImU32 border_col = k_border_unfocused_col32;
+        if (m_focused) { border_col = k_border_focused_col32; }
+        draw_list->AddRect(canvas_min, canvas_max, border_col, 2.0f, 0, 1.0f);
     }
     ImGui::EndChild();
-
-    return actions;
 }
 
 void ImGuiTerminalView::clearFocus(TerminalSession & session)
@@ -325,9 +328,7 @@ void ImGuiTerminalView::clearFocus(TerminalSession & session)
     m_selecting = false;
 }
 
-void ImGuiTerminalView::drawToolbar(
-    TerminalSession & session, const TerminalViewStatus & status,
-    bool is_detached, TerminalViewActions & actions)
+void ImGuiTerminalView::drawToolbar(TerminalSession & session, const TerminalViewStatus & status, bool is_detached, UiActions & actions)
 {
     if (ImGui::Button("Shell")) {
         session.startDefaultShell();
@@ -362,19 +363,21 @@ void ImGuiTerminalView::drawToolbar(
         m_focus_next = true;
     }
     ImGui::SameLine();
-    if (ImGui::Button(is_detached ? "Dock" : "Pop Out")) { actions.m_request_toggle_detach = true; }
+    const char * detach_label = "Pop Out";
+    if (is_detached) { detach_label = "Dock"; }
+    if (ImGui::Button(detach_label)) { actions.m_toggle_detach = true; }
     if (not is_detached) {
         ImGui::SameLine();
-        if (ImGui::Button("Hide (~)")) { actions.m_request_close_overlay = true; }
+        if (ImGui::Button("Hide (~)")) { actions.m_close_overlay = true; }
     }
 
     ImGui::SameLine();
     if (status.m_running) {
-        std::string badge = std::format(
-            "{}  {}x{}{}",
-            status.m_label.empty() ? std::string_view {"running"} : std::string_view {status.m_label},
-            status.m_size.getCols(), status.m_size.getRows(),
-            m_screen.isAlternateScreen() ? "  [alt]" : "");
+        std::string_view label_view = status.m_label;
+        if (label_view.empty()) { label_view = "running"; }
+        std::string_view alt_suffix {};
+        if (m_screen.isAlternateScreen()) { alt_suffix = "  [alt]"; }
+        std::string badge = std::format("{}  {}x{}{}", label_view, status.m_size.getCols(), status.m_size.getRows(), alt_suffix);
         if (m_pending_size.has_value() and *m_pending_size != status.m_size) {
             badge.append(std::format(" -> {}x{}", m_pending_size->getCols(), m_pending_size->getRows()));
         }
@@ -453,7 +456,9 @@ void ImGuiTerminalView::drawGrid(float origin_x, float origin_y, float cell_w, f
     ImFont * font = ImGui::GetFont();
     const float font_size = ImGui::GetFontSize();
     const bool has_sel = this->hasSelection();
-    const auto [sel_start, sel_end] = has_sel ? this->normalizedSelection() : std::pair<vt::GridPosition, vt::GridPosition> {};
+    std::pair<vt::GridPosition, vt::GridPosition> selection {};
+    if (has_sel) { selection = this->normalizedSelection(); }
+    const auto [sel_start, sel_end] = selection;
 
     for (std::uint16_t r = 0u; r < rows; ++r) {
         const float row_y = origin_y + static_cast<float>(r) * cell_h;
@@ -476,7 +481,8 @@ void ImGuiTerminalView::drawCursor(float origin_x, float origin_y, float cell_w,
     if (m_focused and cursor.isBlinking() and std::fmod(ImGui::GetTime(), 1.0) >= 0.65) { return; }
 
     const vt::Cell & cell = m_screen.getCell(cursor_pos.getRow(), cursor_pos.getCol());
-    const float span_w = (cell.isWideLead() ? 2.0f : 1.0f) * cell_w;
+    float span_w = cell_w;
+    if (cell.isWideLead()) { span_w = 2.0f * cell_w; }
     const float x0 = origin_x + static_cast<float>(cursor_pos.getCol()) * cell_w;
     const float y0 = origin_y + static_cast<float>(cursor_pos.getRow()) * cell_h;
     const float x1 = x0 + span_w;
@@ -529,7 +535,8 @@ void ImGuiTerminalView::handleMouse(
     if (canvas_hovered and io.MouseWheel != 0.0f) {
         const int steps = std::max(1, static_cast<int>(std::round(std::abs(io.MouseWheel))));
         if (track_mouse) {
-            const vt::MouseButton wheel_btn = (io.MouseWheel > 0.0f) ? vt::MouseButton::eWheelUp : vt::MouseButton::eWheelDown;
+            vt::MouseButton wheel_btn = vt::MouseButton::eWheelDown;
+            if (io.MouseWheel > 0.0f) { wheel_btn = vt::MouseButton::eWheelUp; }
             for (int i = 0; i < steps; ++i) {
                 session.sendMouse({vt::MouseEventKind::eWheel, wheel_btn, cell, mods});
             }
@@ -537,8 +544,10 @@ void ImGuiTerminalView::handleMouse(
             const std::size_t delta = static_cast<std::size_t>(steps) * k_wheel_scroll_lines;
             if (io.MouseWheel > 0.0f) {
                 m_scroll_offset = std::min(m_screen.getScrollbackCount(), m_scroll_offset + delta);
+            } else if (delta >= m_scroll_offset) {
+                m_scroll_offset = 0u;
             } else {
-                m_scroll_offset = (delta >= m_scroll_offset) ? 0u : (m_scroll_offset - delta);
+                m_scroll_offset -= delta;
             }
         }
     }
@@ -615,7 +624,8 @@ void ImGuiTerminalView::handleKeyboard(TerminalSession & session)
             return;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_PageDown, true)) {
-            m_scroll_offset = (half_page >= m_scroll_offset) ? 0u : (m_scroll_offset - half_page);
+            if (half_page >= m_scroll_offset) { m_scroll_offset = 0u; }
+            else { m_scroll_offset -= half_page; }
             return;
         }
     }

@@ -1,5 +1,7 @@
 #include "imgui_console_view.h"
 
+#include "ui/ui_backend.h"
+
 #include <console/utils/color.h>
 #include <imgui.h>
 
@@ -34,87 +36,6 @@ constexpr ImVec4 k_candidate_label_color {0.82f, 0.86f, 0.92f, 1.0f};
 constexpr ImVec4 k_hint_text_color {0.55f, 0.61f, 0.70f, 0.85f};
 constexpr ImU32 k_ghost_text_col32 = IM_COL32(138, 152, 174, 175);
 
-struct InputCallbackState
-{
-    con::Console & m_console;
-    con::CompletionResult & m_completion;
-    std::size_t & m_selected_candidate;
-    std::optional<std::size_t> & m_pending_candidate_apply;
-    bool & m_pending_accept_hint;
-    bool & m_pending_clear_input;
-    bool & m_completion_dismissed;
-    bool & m_cursor_at_end;
-};
-
-void draw_toolbar(
-    con::Console & console, const con::ConsoleSnapshot & snapshot, const PtyViewStatus & pty_status,
-    bool is_detached, bool & auto_scroll, std::span<char> filter_buffer, ConsoleViewActions & actions);
-pty::TerminalSize draw_output_region(
-    const con::ReadBuffer & buffer, std::string_view filter,
-    bool auto_scroll, std::uint64_t & last_total_lines, float footer_height);
-void draw_completion_bar(
-    const con::CompletionResult & completion, std::size_t & selected_candidate,
-    std::optional<std::size_t> & pending_candidate_apply, bool & focus_input_next);
-void draw_input_bar(
-    con::Console & console, std::string_view prompt, bool pty_running, std::span<char> input_buffer,
-    InputCallbackState & cb_state, bool & focus_input_next);
-
-std::string_view active_ghost_hint(
-    std::string_view input_text, const con::CompletionResult & completion,
-    std::size_t selected_candidate, bool dismissed, bool cursor_at_end) noexcept;
-
-} // namespace
-
-ConsoleViewActions ImGuiConsoleView::draw(
-    con::Console & console, const PtyViewStatus & pty_status, bool is_detached)
-{
-    ConsoleViewActions actions {};
-    const con::ConsoleSnapshot snapshot = console.getSnapshot();
-    const con::InputState input_state = console.copyInputState();
-    const std::string_view prompt = input_state.getPrompt().empty() ? std::string_view {"> "} : input_state.getPrompt();
-
-    draw_toolbar(console, snapshot, pty_status, is_detached, m_auto_scroll, m_filter_buffer, actions);
-    ImGui::Separator();
-
-    const bool show_candidates = not m_completion_dismissed and not m_completion.getCandidates().empty();
-    const std::size_t visible_rows = std::min(m_completion.getCandidates().size(), k_max_visible_candidates);
-    const float candidate_bar_height = show_candidates
-        ? (static_cast<float>(visible_rows) * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f)
-        : 0.0f;
-    const float footer_height =
-        candidate_bar_height + ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeightWithSpacing();
-
-    // Lock-free read-only buffer; skips internal lock completely when revision is unchanged.
-    (void)console.readLines(m_read_buffer);
-    const pty::TerminalSize measured_size = draw_output_region(
-        m_read_buffer, std::string_view {m_filter_buffer.data()}, m_auto_scroll, m_last_total_lines, footer_height);
-    if (not measured_size.isEmpty() and measured_size != m_last_reported_size) {
-        m_last_reported_size = measured_size;
-        actions.m_pty_resize = measured_size;
-    }
-    ImGui::Separator();
-
-    if (show_candidates) {
-        draw_completion_bar(m_completion, m_selected_candidate, m_pending_candidate_apply, m_focus_input_next);
-        ImGui::Separator();
-    }
-
-    InputCallbackState cb_state {
-        .m_console = console,
-        .m_completion = m_completion,
-        .m_selected_candidate = m_selected_candidate,
-        .m_pending_candidate_apply = m_pending_candidate_apply,
-        .m_pending_accept_hint = m_pending_accept_hint,
-        .m_pending_clear_input = m_pending_clear_input,
-        .m_completion_dismissed = m_completion_dismissed,
-        .m_cursor_at_end = m_cursor_at_end,
-    };
-    draw_input_bar(console, prompt, pty_status.m_running, m_input_buffer, cb_state, m_focus_input_next);
-    return actions;
-}
-
-namespace {
-
 constexpr char ascii_to_lower(char ch) noexcept
 {
     return static_cast<char>(ch + static_cast<int>(ch >= 'A' and ch <= 'Z') * ('a' - 'A'));
@@ -134,7 +55,8 @@ constexpr con::Rgb stream_fallback_rgb(con::StreamKind stream_kind) noexcept
 ImVec4 resolve_segment_color(const con::TextSegment & segment, con::StreamKind stream_kind) noexcept
 {
     const con::Rgb rgb = con::utils::resolve_rgb(segment.getStyle().getForeground(), stream_fallback_rgb(stream_kind));
-    const float alpha = segment.getStyle().isDim() ? k_dim_alpha : k_opaque_alpha;
+    float alpha = k_opaque_alpha;
+    if (segment.getStyle().isDim()) { alpha = k_dim_alpha; }
     return ImVec4(
         static_cast<float>(rgb.getR()) / k_rgb_channel_max,
         static_cast<float>(rgb.getG()) / k_rgb_channel_max,
@@ -192,13 +114,6 @@ void draw_clipped_lines(const con::ReadBuffer & buffer)
     }
 }
 
-void refresh_completions(InputCallbackState & state)
-{
-    state.m_completion = state.m_console.queryCompletions();
-    state.m_selected_candidate = 0u;
-    state.m_completion_dismissed = false;
-}
-
 void sync_console_to_imgui(ImGuiInputTextCallbackData & data, const con::Console & console)
 {
     const con::InputState state = console.copyInputState();
@@ -208,127 +123,72 @@ void sync_console_to_imgui(ImGuiInputTextCallbackData & data, const con::Console
     data.CursorPos = static_cast<int>(state.getCursorByteOffset());
 }
 
-void apply_candidate(ImGuiInputTextCallbackData & data, InputCallbackState & state, std::size_t index)
+pty::TerminalSize measure_terminal_grid(ImVec2 region_size) noexcept
 {
-    const auto candidates = state.m_completion.getCandidates();
-    if (index >= candidates.size()) { return; }
-    const con::CompletionCandidate & cand = candidates[index];
-    state.m_console.replaceInputRange(cand.getReplaceBegin(), cand.getReplaceEnd(), cand.getInsertText());
-    sync_console_to_imgui(data, state.m_console);
-    refresh_completions(state);
+    const float char_w = std::max(1.0f, ImGui::CalcTextSize("M").x);
+    const float line_h = std::max(1.0f, ImGui::GetTextLineHeight() + k_output_item_spacing.y);
+    const auto cols = static_cast<std::uint16_t>(std::clamp(static_cast<int>(std::floor(region_size.x / char_w)), 24, 400));
+    const auto rows = static_cast<std::uint16_t>(std::clamp(static_cast<int>(std::floor(region_size.y / line_h)), 6, 120));
+    return pty::TerminalSize {.m_cols = cols, .m_rows = rows};
 }
 
-std::string_view active_ghost_hint(
-    std::string_view input_text, const con::CompletionResult & completion,
-    std::size_t selected_candidate, bool dismissed, bool cursor_at_end) noexcept
+float compute_description_column_x(std::span<const con::CompletionCandidate> visible_candidates, float start_x) noexcept
 {
-    if (dismissed or not cursor_at_end or input_text.empty()) { return {}; }
-    const auto candidates = completion.getCandidates();
-    if (selected_candidate < candidates.size()) {
-        const con::CompletionCandidate & cand = candidates[selected_candidate];
-        if (cand.getReplaceEnd() == input_text.size() and cand.getReplaceBegin() <= input_text.size()) {
-            const std::string_view typed_token = input_text.substr(cand.getReplaceBegin());
-            const std::string_view insert_text = cand.getInsertText();
-            if (insert_text.size() > typed_token.size() and insert_text.starts_with(typed_token)) {
-                return insert_text.substr(typed_token.size());
-            }
-        }
+    float max_label_width = ImGui::GetFontSize() * 10.0f;
+    for (const con::CompletionCandidate & cand : visible_candidates) {
+        const std::string_view label = cand.getLabel();
+        const float width = ImGui::CalcTextSize(label.data(), label.data() + label.size()).x;
+        max_label_width = std::max(max_label_width, width);
     }
-    return completion.getInlineHint();
+    return start_x + max_label_width + ImGui::GetFontSize() * 1.5f;
 }
 
-int input_text_callback(ImGuiInputTextCallbackData * data)
+} // namespace
+
+void ImGuiConsoleView::draw(con::Console & console, const PtyViewStatus & pty_status, bool is_detached, UiActions & actions)
 {
-    auto * state_p = static_cast<InputCallbackState *>(data->UserData);
-    if (not state_p) { return 0; }
-    InputCallbackState & state = *state_p;
+    const con::InputState input_state = console.copyInputState();
+    std::string_view prompt = input_state.getPrompt();
+    if (prompt.empty()) { prompt = "> "; }
 
-    if (data->EventFlag == ImGuiInputTextFlags_CallbackEdit) {
-        state.m_console.setInputText(std::string_view {data->Buf, static_cast<std::size_t>(data->BufTextLen)});
-        state.m_console.setInputCursor(static_cast<std::size_t>(data->CursorPos));
-        state.m_cursor_at_end = (data->CursorPos == data->BufTextLen);
-        refresh_completions(state);
-        return 0;
+    this->drawToolbar(console, pty_status, is_detached, actions);
+    ImGui::Separator();
+
+    const bool show_candidates = not m_completion_dismissed and not m_completion.getCandidates().empty();
+    const std::size_t visible_rows = std::min(m_completion.getCandidates().size(), k_max_visible_candidates);
+    float candidate_bar_height = 0.0f;
+    if (show_candidates) {
+        candidate_bar_height = static_cast<float>(visible_rows) * ImGui::GetTextLineHeightWithSpacing()
+            + ImGui::GetStyle().ItemSpacing.y * 2.0f;
     }
+    const float footer_height = candidate_bar_height + ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeightWithSpacing();
 
-    if (data->EventFlag == ImGuiInputTextFlags_CallbackAlways) {
-        state.m_cursor_at_end = (data->CursorPos == data->BufTextLen);
-        state.m_console.setInputCursor(static_cast<std::size_t>(data->CursorPos));
-        if (state.m_pending_clear_input) {
-            state.m_pending_clear_input = false;
-            state.m_console.applyAction(con::EditAction::eClear);
-            sync_console_to_imgui(*data, state.m_console);
-            state.m_completion = {};
-            state.m_selected_candidate = 0u;
-            return 0;
-        }
-        if (state.m_pending_candidate_apply.has_value()) {
-            const std::size_t index = *std::exchange(state.m_pending_candidate_apply, std::nullopt);
-            apply_candidate(*data, state, index);
-            return 0;
-        }
-        if (state.m_pending_accept_hint) {
-            state.m_pending_accept_hint = false;
-            const std::string_view input_sv {data->Buf, static_cast<std::size_t>(data->BufTextLen)};
-            const std::string_view hint = active_ghost_hint(
-                input_sv, state.m_completion, state.m_selected_candidate,
-                state.m_completion_dismissed, state.m_cursor_at_end);
-            if (not hint.empty()) {
-                state.m_console.feedText(hint);
-                sync_console_to_imgui(*data, state.m_console);
-                refresh_completions(state);
-            }
-            return 0;
-        }
-        return 0;
+    // Revision-gated read: skips internal shared_lock completely when revision is unchanged.
+    (void)console.readLines(m_read_buffer);
+    const pty::TerminalSize measured_size = this->drawOutputRegion(footer_height);
+    if (not measured_size.isEmpty() and measured_size != m_last_reported_size) {
+        m_last_reported_size = measured_size;
+        actions.m_pty_resize = measured_size;
     }
+    ImGui::Separator();
 
-    if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
-        if (state.m_completion_dismissed) {
-            refresh_completions(state);
-            return 0;
-        }
-        if (not state.m_completion.getCandidates().empty()) {
-            const std::size_t index = std::min(state.m_selected_candidate, state.m_completion.getCandidates().size() - 1u);
-            apply_candidate(*data, state, index);
-            return 0;
-        }
-        const std::string_view hint = state.m_completion.getInlineHint();
-        if (not hint.empty() and data->CursorPos == data->BufTextLen) {
-            state.m_console.feedText(hint);
-            sync_console_to_imgui(*data, state.m_console);
-            refresh_completions(state);
-        }
-        return 0;
+    if (show_candidates) {
+        this->drawCompletionBar();
+        ImGui::Separator();
     }
-
-    if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory) {
-        const auto candidates = state.m_completion.getCandidates();
-        if (not state.m_completion_dismissed and candidates.size() > 1u) {
-            if (data->EventKey == ImGuiKey_UpArrow) {
-                state.m_selected_candidate = (state.m_selected_candidate + candidates.size() - 1u) % candidates.size();
-            } else {
-                state.m_selected_candidate = (state.m_selected_candidate + 1u) % candidates.size();
-            }
-            return 0;
-        }
-        const con::EditAction action =
-            (data->EventKey == ImGuiKey_UpArrow) ? con::EditAction::eHistoryPrev : con::EditAction::eHistoryNext;
-        state.m_console.applyAction(action);
-        sync_console_to_imgui(*data, state.m_console);
-        state.m_cursor_at_end = (data->CursorPos == data->BufTextLen);
-        state.m_completion = {};
-        state.m_selected_candidate = 0u;
-        return 0;
-    }
-
-    return 0;
+    this->drawInputBar(console, prompt, pty_status.m_running);
 }
 
-void draw_toolbar(
-    con::Console & console, const con::ConsoleSnapshot & snapshot, const PtyViewStatus & pty_status,
-    bool is_detached, bool & auto_scroll, std::span<char> filter_buffer, ConsoleViewActions & actions)
+int ImGuiConsoleView::on_input_callback(ImGuiInputTextCallbackData * data)
 {
+    auto * ctx_p = static_cast<InputCallbackContext *>(data->UserData);
+    if (ctx_p == nullptr or ctx_p->m_view_p == nullptr or ctx_p->m_console_p == nullptr) { return 0; }
+    return ctx_p->m_view_p->handleInputCallback(*data, *ctx_p->m_console_p);
+}
+
+void ImGuiConsoleView::drawToolbar(con::Console & console, const PtyViewStatus & pty_status, bool is_detached, UiActions & actions)
+{
+    const con::ConsoleSnapshot snapshot = console.getSnapshot();
     if (ImGui::Button("Clear")) { console.clear(con::ConsoleClearFlags::eOutput); }
     ImGui::SameLine();
     bool mirror_host = not con::utils::has_flags(snapshot.getFlags(), con::ConsoleFlags::eNoHostOutput);
@@ -337,15 +197,17 @@ void draw_toolbar(
         else { console.addFlags(con::ConsoleFlags::eNoHostOutput); }
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Auto-scroll", &auto_scroll);
+    ImGui::Checkbox("Auto-scroll", &m_auto_scroll);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * k_filter_width_em);
-    ImGui::InputTextWithHint("##filter", "Filter...", filter_buffer.data(), filter_buffer.size());
+    ImGui::InputTextWithHint("##filter", "Filter...", m_filter_buffer.data(), m_filter_buffer.size());
     ImGui::SameLine();
-    if (ImGui::Button(is_detached ? "Dock In Window" : "Pop Out Window")) { actions.m_request_toggle_detach = true; }
+    const char * detach_label = "Pop Out Window";
+    if (is_detached) { detach_label = "Dock In Window"; }
+    if (ImGui::Button(detach_label)) { actions.m_toggle_detach = true; }
     if (not is_detached) {
         ImGui::SameLine();
-        if (ImGui::Button("Hide (~)")) { actions.m_request_close_overlay = true; }
+        if (ImGui::Button("Hide (~)")) { actions.m_close_overlay = true; }
     }
     if (not pty_status.m_running) { return; }
 
@@ -360,18 +222,7 @@ void draw_toolbar(
     ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", badge.c_str());
 }
 
-pty::TerminalSize measure_terminal_grid(ImVec2 region_size) noexcept
-{
-    const float char_w = std::max(1.0f, ImGui::CalcTextSize("M").x);
-    const float line_h = std::max(1.0f, ImGui::GetTextLineHeight() + k_output_item_spacing.y);
-    const auto cols = static_cast<std::uint16_t>(std::clamp(static_cast<int>(std::floor(region_size.x / char_w)), 24, 400));
-    const auto rows = static_cast<std::uint16_t>(std::clamp(static_cast<int>(std::floor(region_size.y / line_h)), 6, 120));
-    return pty::TerminalSize {.m_cols = cols, .m_rows = rows};
-}
-
-pty::TerminalSize draw_output_region(
-    const con::ReadBuffer & buffer, std::string_view filter,
-    bool auto_scroll, std::uint64_t & last_total_lines, float footer_height)
+pty::TerminalSize ImGuiConsoleView::drawOutputRegion(float footer_height)
 {
     pty::TerminalSize measured {};
     if (not ImGui::BeginChild("##scroll_region", ImVec2(0.0f, -footer_height), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
@@ -379,52 +230,41 @@ pty::TerminalSize draw_output_region(
         return measured;
     }
     measured = measure_terminal_grid(ImGui::GetContentRegionAvail());
+    const std::string_view filter {m_filter_buffer.data()};
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, k_output_item_spacing);
-    if (filter.empty()) { draw_clipped_lines(buffer); }
-    else { draw_filtered_lines(buffer, filter); }
+    if (filter.empty()) { draw_clipped_lines(m_read_buffer); }
+    else { draw_filtered_lines(m_read_buffer, filter); }
 
-    const std::uint64_t total_lines = buffer.getTotalLineCount();
-    if (auto_scroll and (total_lines != last_total_lines or ImGui::GetScrollY() >= ImGui::GetScrollMaxY())) {
+    const std::uint64_t total_lines = m_read_buffer.getTotalLineCount();
+    if (m_auto_scroll and (total_lines != m_last_total_lines or ImGui::GetScrollY() >= ImGui::GetScrollMaxY())) {
         ImGui::SetScrollHereY(1.0f);
     }
-    last_total_lines = total_lines;
+    m_last_total_lines = total_lines;
     ImGui::PopStyleVar();
     ImGui::EndChild();
     return measured;
 }
 
-float compute_description_column_x(
-    std::span<const con::CompletionCandidate> visible_candidates, float start_x) noexcept
+void ImGuiConsoleView::drawCompletionBar()
 {
-    float max_label_width = ImGui::GetFontSize() * 10.0f;
-    for (const con::CompletionCandidate & cand : visible_candidates) {
-        const std::string_view label = cand.getLabel();
-        const float width = ImGui::CalcTextSize(label.data(), label.data() + label.size()).x;
-        max_label_width = std::max(max_label_width, width);
-    }
-    return start_x + max_label_width + ImGui::GetFontSize() * 1.5f;
-}
-
-void draw_completion_bar(
-    const con::CompletionResult & completion, std::size_t & selected_candidate,
-    std::optional<std::size_t> & pending_candidate_apply, bool & focus_input_next)
-{
-    const auto candidates = completion.getCandidates();
+    const auto candidates = m_completion.getCandidates();
     const std::size_t visible_count = std::min(candidates.size(), k_max_visible_candidates);
     const auto visible_candidates = candidates.first(visible_count);
-    selected_candidate = std::min(selected_candidate, candidates.size() - 1u);
+    m_selected_candidate = std::min(m_selected_candidate, candidates.size() - 1u);
     const float desc_column_x = compute_description_column_x(visible_candidates, ImGui::GetCursorPosX());
 
     for (std::size_t i = 0u; i < visible_count; ++i) {
         const con::CompletionCandidate & cand = visible_candidates[i];
-        const bool is_selected = (i == selected_candidate);
+        const bool is_selected = (i == m_selected_candidate);
+        ImVec4 text_color = k_candidate_label_color;
+        if (is_selected) { text_color = k_candidate_selected_color; }
         ImGui::PushID(static_cast<int>(i));
-        ImGui::PushStyleColor(ImGuiCol_Text, is_selected ? k_candidate_selected_color : k_candidate_label_color);
+        ImGui::PushStyleColor(ImGuiCol_Text, text_color);
         const std::string_view label = cand.getLabel();
         if (ImGui::Selectable(std::string {label}.c_str(), is_selected, ImGuiSelectableFlags_AllowOverlap)) {
-            selected_candidate = i;
-            pending_candidate_apply = i;
-            focus_input_next = true;
+            m_selected_candidate = i;
+            m_pending_candidate_apply = i;
+            m_focus_input_next = true;
         }
         ImGui::PopStyleColor();
         if (const std::string_view desc = cand.getDescription(); not desc.empty()) {
@@ -437,9 +277,7 @@ void draw_completion_bar(
     }
 }
 
-void draw_input_bar(
-    con::Console & console, std::string_view prompt, bool pty_running, std::span<char> input_buffer,
-    InputCallbackState & cb_state, bool & focus_input_next)
+void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view prompt, bool pty_running)
 {
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, k_prompt_color);
@@ -448,36 +286,32 @@ void draw_input_bar(
     ImGui::SameLine();
 
     const bool window_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    if (not ImGui::GetIO().WantTextInput and window_focused and
-        (ImGui::IsKeyPressed(ImGuiKey_Slash) or ImGui::IsKeyPressed(ImGuiKey_Enter))) {
-        focus_input_next = true;
+    if (not ImGui::GetIO().WantTextInput and window_focused
+        and (ImGui::IsKeyPressed(ImGuiKey_Slash) or ImGui::IsKeyPressed(ImGuiKey_Enter))) {
+        m_focus_input_next = true;
     }
-    if (focus_input_next) {
+    if (m_focus_input_next) {
         ImGui::SetKeyboardFocusHere();
-        focus_input_next = false;
+        m_focus_input_next = false;
     }
 
-    const float send_button_width =
-        ImGui::CalcTextSize("Send").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+    const float send_button_width = ImGui::CalcTextSize("Send").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
     ImGui::SetNextItemWidth(-send_button_width);
     constexpr ImGuiInputTextFlags k_input_flags =
-        ImGuiInputTextFlags_EnterReturnsTrue |
-        ImGuiInputTextFlags_CallbackCompletion |
-        ImGuiInputTextFlags_CallbackHistory |
-        ImGuiInputTextFlags_CallbackEdit |
-        ImGuiInputTextFlags_CallbackAlways;
-    const char * hint = pty_running
-        ? "Send input to active PTY, /detach, /eof, or Ctrl+C..."
-        : "Type !cmd, /run, /attach, /cd, /log, /progress, /help...";
+        ImGuiInputTextFlags_EnterReturnsTrue
+        | ImGuiInputTextFlags_CallbackCompletion
+        | ImGuiInputTextFlags_CallbackHistory
+        | ImGuiInputTextFlags_CallbackEdit
+        | ImGuiInputTextFlags_CallbackAlways;
+    const char * hint = "Type !cmd, /run, /attach, /cd, /log, /progress, /help...";
+    if (pty_running) { hint = "Send input to active PTY, /detach, /eof, or Ctrl+C..."; }
+    InputCallbackContext ctx {.m_view_p = this, .m_console_p = &console};
     const bool submitted = ImGui::InputTextWithHint(
-        "##cmd_input", hint,
-        input_buffer.data(), input_buffer.size(), k_input_flags, &input_text_callback, &cb_state);
+        "##cmd_input", hint, m_input_buffer.data(), m_input_buffer.size(), k_input_flags, &on_input_callback, &ctx);
 
     const bool input_active = ImGui::IsItemActive();
-    const std::string_view typed_text {input_buffer.data()};
-    const std::string_view ghost_hint = active_ghost_hint(
-        typed_text, cb_state.m_completion, cb_state.m_selected_candidate,
-        cb_state.m_completion_dismissed, cb_state.m_cursor_at_end);
+    const std::string_view typed_text {m_input_buffer.data()};
+    const std::string_view ghost_hint = this->activeGhostHint(typed_text);
 
     // Draw dimmed inline ghost-text completion right after the typed prefix inside the input box.
     if (not ghost_hint.empty()) {
@@ -495,13 +329,13 @@ void draw_input_bar(
     }
 
     if (input_active and not ghost_hint.empty() and ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-        cb_state.m_pending_accept_hint = true;
+        m_pending_accept_hint = true;
     }
     if (window_focused and ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        if (not cb_state.m_completion_dismissed and not cb_state.m_completion.isEmpty()) {
-            cb_state.m_completion_dismissed = true;
+        if (not m_completion_dismissed and not m_completion.isEmpty()) {
+            m_completion_dismissed = true;
         } else if (not typed_text.empty()) {
-            cb_state.m_pending_clear_input = true;
+            m_pending_clear_input = true;
         }
     }
     if (window_focused and ImGui::GetIO().KeyCtrl and ImGui::IsKeyPressed(ImGuiKey_C)) {
@@ -513,14 +347,124 @@ void draw_input_bar(
     if (submitted or send_clicked) {
         console.setInputText(typed_text);
         console.applyAction(con::EditAction::eSubmit);
-        input_buffer[0] = '\0';
-        cb_state.m_completion = {};
-        cb_state.m_selected_candidate = 0u;
-        cb_state.m_completion_dismissed = false;
-        focus_input_next = true;
+        m_input_buffer[0] = '\0';
+        m_completion = {};
+        m_selected_candidate = 0u;
+        m_completion_dismissed = false;
+        m_focus_input_next = true;
     }
 }
 
-} // namespace
+int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con::Console & console)
+{
+    if (data.EventFlag == ImGuiInputTextFlags_CallbackEdit) {
+        console.setInputText(std::string_view {data.Buf, static_cast<std::size_t>(data.BufTextLen)});
+        console.setInputCursor(static_cast<std::size_t>(data.CursorPos));
+        m_cursor_at_end = (data.CursorPos == data.BufTextLen);
+        this->refreshCompletions(console);
+        return 0;
+    }
+
+    if (data.EventFlag == ImGuiInputTextFlags_CallbackAlways) {
+        m_cursor_at_end = (data.CursorPos == data.BufTextLen);
+        console.setInputCursor(static_cast<std::size_t>(data.CursorPos));
+        if (m_pending_clear_input) {
+            m_pending_clear_input = false;
+            console.applyAction(con::EditAction::eClear);
+            sync_console_to_imgui(data, console);
+            m_completion = {};
+            m_selected_candidate = 0u;
+            return 0;
+        }
+        if (m_pending_candidate_apply.has_value()) {
+            const std::size_t index = *std::exchange(m_pending_candidate_apply, std::nullopt);
+            this->applyCandidate(data, console, index);
+            return 0;
+        }
+        if (m_pending_accept_hint) {
+            m_pending_accept_hint = false;
+            const std::string_view input_sv {data.Buf, static_cast<std::size_t>(data.BufTextLen)};
+            if (const std::string_view hint = this->activeGhostHint(input_sv); not hint.empty()) {
+                console.feedText(hint);
+                sync_console_to_imgui(data, console);
+                this->refreshCompletions(console);
+            }
+        }
+        return 0;
+    }
+
+    if (data.EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
+        if (m_completion_dismissed) {
+            this->refreshCompletions(console);
+            return 0;
+        }
+        if (not m_completion.getCandidates().empty()) {
+            const std::size_t index = std::min(m_selected_candidate, m_completion.getCandidates().size() - 1u);
+            this->applyCandidate(data, console, index);
+            return 0;
+        }
+        const std::string_view hint = m_completion.getInlineHint();
+        if (not hint.empty() and data.CursorPos == data.BufTextLen) {
+            console.feedText(hint);
+            sync_console_to_imgui(data, console);
+            this->refreshCompletions(console);
+        }
+        return 0;
+    }
+
+    if (data.EventFlag == ImGuiInputTextFlags_CallbackHistory) {
+        const auto candidates = m_completion.getCandidates();
+        if (not m_completion_dismissed and candidates.size() > 1u) {
+            if (data.EventKey == ImGuiKey_UpArrow) {
+                m_selected_candidate = (m_selected_candidate + candidates.size() - 1u) % candidates.size();
+            } else {
+                m_selected_candidate = (m_selected_candidate + 1u) % candidates.size();
+            }
+            return 0;
+        }
+        con::EditAction action = con::EditAction::eHistoryNext;
+        if (data.EventKey == ImGuiKey_UpArrow) { action = con::EditAction::eHistoryPrev; }
+        console.applyAction(action);
+        sync_console_to_imgui(data, console);
+        m_cursor_at_end = (data.CursorPos == data.BufTextLen);
+        m_completion = {};
+        m_selected_candidate = 0u;
+    }
+    return 0;
+}
+
+void ImGuiConsoleView::refreshCompletions(con::Console & console)
+{
+    m_completion = console.queryCompletions();
+    m_selected_candidate = 0u;
+    m_completion_dismissed = false;
+}
+
+void ImGuiConsoleView::applyCandidate(ImGuiInputTextCallbackData & data, con::Console & console, std::size_t index)
+{
+    const auto candidates = m_completion.getCandidates();
+    if (index >= candidates.size()) { return; }
+    const con::CompletionCandidate & cand = candidates[index];
+    console.replaceInputRange(cand.getReplaceBegin(), cand.getReplaceEnd(), cand.getInsertText());
+    sync_console_to_imgui(data, console);
+    this->refreshCompletions(console);
+}
+
+std::string_view ImGuiConsoleView::activeGhostHint(std::string_view input_text) const noexcept
+{
+    if (m_completion_dismissed or not m_cursor_at_end or input_text.empty()) { return {}; }
+    const auto candidates = m_completion.getCandidates();
+    if (m_selected_candidate < candidates.size()) {
+        const con::CompletionCandidate & cand = candidates[m_selected_candidate];
+        if (cand.getReplaceEnd() == input_text.size() and cand.getReplaceBegin() <= input_text.size()) {
+            const std::string_view typed_token = input_text.substr(cand.getReplaceBegin());
+            const std::string_view insert_text = cand.getInsertText();
+            if (insert_text.size() > typed_token.size() and insert_text.starts_with(typed_token)) {
+                return insert_text.substr(typed_token.size());
+            }
+        }
+    }
+    return m_completion.getInlineHint();
+}
 
 } // namespace lcf::console_app::imgui_backend

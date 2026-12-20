@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -19,8 +20,33 @@ namespace lcf::console_app::imgui_backend {
 
 namespace {
 
+// Endpoint assertions guard the contiguous, identically ordered key ranges in win::KeyCode and ImGuiKey.
+static_assert(std::to_underlying(win::KeyCode::eZ) - std::to_underlying(win::KeyCode::eA) == ImGuiKey_Z - ImGuiKey_A);
+static_assert(std::to_underlying(win::KeyCode::eDigit9) - std::to_underlying(win::KeyCode::eDigit0) == ImGuiKey_9 - ImGuiKey_0);
+static_assert(std::to_underlying(win::KeyCode::eF12) - std::to_underlying(win::KeyCode::eF1) == ImGuiKey_F12 - ImGuiKey_F1);
+static_assert(std::to_underlying(win::KeyCode::eKp9) - std::to_underlying(win::KeyCode::eKp0) == ImGuiKey_Keypad9 - ImGuiKey_Keypad0);
+
+template <win::KeyCode First, ImGuiKey Base>
+constexpr ImGuiKey map_key_range(win::KeyCode key) noexcept
+{
+    return static_cast<ImGuiKey>(static_cast<int>(Base) + (std::to_underlying(key) - std::to_underlying(First)));
+}
+
 ImGuiKey to_imgui_key(win::KeyCode key) noexcept
 {
+    if (key >= win::KeyCode::eA and key <= win::KeyCode::eZ) {
+        return map_key_range<win::KeyCode::eA, ImGuiKey_A>(key);
+    }
+    if (key >= win::KeyCode::eDigit0 and key <= win::KeyCode::eDigit9) {
+        return map_key_range<win::KeyCode::eDigit0, ImGuiKey_0>(key);
+    }
+    if (key >= win::KeyCode::eF1 and key <= win::KeyCode::eF12) {
+        return map_key_range<win::KeyCode::eF1, ImGuiKey_F1>(key);
+    }
+    if (key >= win::KeyCode::eKp0 and key <= win::KeyCode::eKp9) {
+        return map_key_range<win::KeyCode::eKp0, ImGuiKey_Keypad0>(key);
+    }
+
     switch (key) {
         case win::KeyCode::eTab: { return ImGuiKey_Tab; }
         case win::KeyCode::eLeft: { return ImGuiKey_LeftArrow; }
@@ -53,16 +79,6 @@ ImGuiKey to_imgui_key(win::KeyCode key) noexcept
         case win::KeyCode::eNumLock: { return ImGuiKey_NumLock; }
         case win::KeyCode::ePrintScreen: { return ImGuiKey_PrintScreen; }
         case win::KeyCode::ePause: { return ImGuiKey_Pause; }
-        case win::KeyCode::eKp0: { return ImGuiKey_Keypad0; }
-        case win::KeyCode::eKp1: { return ImGuiKey_Keypad1; }
-        case win::KeyCode::eKp2: { return ImGuiKey_Keypad2; }
-        case win::KeyCode::eKp3: { return ImGuiKey_Keypad3; }
-        case win::KeyCode::eKp4: { return ImGuiKey_Keypad4; }
-        case win::KeyCode::eKp5: { return ImGuiKey_Keypad5; }
-        case win::KeyCode::eKp6: { return ImGuiKey_Keypad6; }
-        case win::KeyCode::eKp7: { return ImGuiKey_Keypad7; }
-        case win::KeyCode::eKp8: { return ImGuiKey_Keypad8; }
-        case win::KeyCode::eKp9: { return ImGuiKey_Keypad9; }
         case win::KeyCode::eKpDecimal: { return ImGuiKey_KeypadDecimal; }
         case win::KeyCode::eKpDivide: { return ImGuiKey_KeypadDivide; }
         case win::KeyCode::eKpMultiply: { return ImGuiKey_KeypadMultiply; }
@@ -79,54 +95,6 @@ ImGuiKey to_imgui_key(win::KeyCode key) noexcept
         case win::KeyCode::eRightAlt: { return ImGuiKey_RightAlt; }
         case win::KeyCode::eRightSuper: { return ImGuiKey_RightSuper; }
         case win::KeyCode::eMenu: { return ImGuiKey_Menu; }
-        case win::KeyCode::eDigit0: { return ImGuiKey_0; }
-        case win::KeyCode::eDigit1: { return ImGuiKey_1; }
-        case win::KeyCode::eDigit2: { return ImGuiKey_2; }
-        case win::KeyCode::eDigit3: { return ImGuiKey_3; }
-        case win::KeyCode::eDigit4: { return ImGuiKey_4; }
-        case win::KeyCode::eDigit5: { return ImGuiKey_5; }
-        case win::KeyCode::eDigit6: { return ImGuiKey_6; }
-        case win::KeyCode::eDigit7: { return ImGuiKey_7; }
-        case win::KeyCode::eDigit8: { return ImGuiKey_8; }
-        case win::KeyCode::eDigit9: { return ImGuiKey_9; }
-        case win::KeyCode::eA: { return ImGuiKey_A; }
-        case win::KeyCode::eB: { return ImGuiKey_B; }
-        case win::KeyCode::eC: { return ImGuiKey_C; }
-        case win::KeyCode::eD: { return ImGuiKey_D; }
-        case win::KeyCode::eE: { return ImGuiKey_E; }
-        case win::KeyCode::eF: { return ImGuiKey_F; }
-        case win::KeyCode::eG: { return ImGuiKey_G; }
-        case win::KeyCode::eH: { return ImGuiKey_H; }
-        case win::KeyCode::eI: { return ImGuiKey_I; }
-        case win::KeyCode::eJ: { return ImGuiKey_J; }
-        case win::KeyCode::eK: { return ImGuiKey_K; }
-        case win::KeyCode::eL: { return ImGuiKey_L; }
-        case win::KeyCode::eM: { return ImGuiKey_M; }
-        case win::KeyCode::eN: { return ImGuiKey_N; }
-        case win::KeyCode::eO: { return ImGuiKey_O; }
-        case win::KeyCode::eP: { return ImGuiKey_P; }
-        case win::KeyCode::eQ: { return ImGuiKey_Q; }
-        case win::KeyCode::eR: { return ImGuiKey_R; }
-        case win::KeyCode::eS: { return ImGuiKey_S; }
-        case win::KeyCode::eT: { return ImGuiKey_T; }
-        case win::KeyCode::eU: { return ImGuiKey_U; }
-        case win::KeyCode::eV: { return ImGuiKey_V; }
-        case win::KeyCode::eW: { return ImGuiKey_W; }
-        case win::KeyCode::eX: { return ImGuiKey_X; }
-        case win::KeyCode::eY: { return ImGuiKey_Y; }
-        case win::KeyCode::eZ: { return ImGuiKey_Z; }
-        case win::KeyCode::eF1: { return ImGuiKey_F1; }
-        case win::KeyCode::eF2: { return ImGuiKey_F2; }
-        case win::KeyCode::eF3: { return ImGuiKey_F3; }
-        case win::KeyCode::eF4: { return ImGuiKey_F4; }
-        case win::KeyCode::eF5: { return ImGuiKey_F5; }
-        case win::KeyCode::eF6: { return ImGuiKey_F6; }
-        case win::KeyCode::eF7: { return ImGuiKey_F7; }
-        case win::KeyCode::eF8: { return ImGuiKey_F8; }
-        case win::KeyCode::eF9: { return ImGuiKey_F9; }
-        case win::KeyCode::eF10: { return ImGuiKey_F10; }
-        case win::KeyCode::eF11: { return ImGuiKey_F11; }
-        case win::KeyCode::eF12: { return ImGuiKey_F12; }
         default: { return ImGuiKey_None; }
     }
 }
@@ -222,7 +190,8 @@ std::string get_env_string(const char * name)
     return out;
 #else
     const char * raw = std::getenv(name);
-    return raw ? std::string {raw} : std::string {};
+    if (raw == nullptr) { return {}; }
+    return std::string {raw};
 #endif
 }
 
@@ -445,9 +414,11 @@ void begin_imgui_window_frame(ImGuiContext * ctx, const win::WindowStateSnapshot
 #else
     const auto [lw, lh] = snap.getLogicalSize();
     io.DisplaySize = ImVec2(static_cast<float>(std::max(1u, lw)), static_cast<float>(std::max(1u, lh)));
-    io.DisplayFramebufferScale = ImVec2(
-        lw > 0u ? static_cast<float>(pw) / static_cast<float>(lw) : 1.0f,
-        lh > 0u ? static_cast<float>(ph) / static_cast<float>(lh) : 1.0f);
+    float scale_x = 1.0f;
+    if (lw > 0u) { scale_x = static_cast<float>(pw) / static_cast<float>(lw); }
+    float scale_y = 1.0f;
+    if (lh > 0u) { scale_y = static_cast<float>(ph) / static_cast<float>(lh); }
+    io.DisplayFramebufferScale = ImVec2(scale_x, scale_y);
 #endif
     io.DeltaTime = std::clamp(delta_seconds, 1.0f / 240.0f, 0.1f);
 }

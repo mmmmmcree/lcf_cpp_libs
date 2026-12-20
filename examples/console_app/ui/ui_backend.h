@@ -13,10 +13,10 @@
 
 namespace lcf::console_app {
 
-struct MainHostActions
+struct UiActions
 {
-    bool m_request_toggle_detach = false;
-    bool m_request_close_overlay = false;
+    bool m_toggle_detach = false;
+    bool m_close_overlay = false;
     bool m_log_info = false;
     bool m_log_warn = false;
     bool m_log_error = false;
@@ -29,14 +29,6 @@ struct MainHostActions
     std::optional<lcf::pty::TerminalSize> m_pty_resize {};
 };
 
-struct DetachedConsoleActions
-{
-    bool m_request_toggle_detach = false;
-    bool m_stop_pty = false;
-    bool m_kill_pty = false;
-    std::optional<lcf::pty::TerminalSize> m_pty_resize {};
-};
-
 class UiSurface
 {
 public:
@@ -45,28 +37,21 @@ public:
     virtual void feedEvent(const lcf::win::Event & ev, float dpi_scale) = 0;
     virtual bool wantsTextInput() const noexcept = 0;
     virtual void selectTerminalTab(bool focus_canvas = true) noexcept = 0;
-    virtual MainHostActions renderMainWindow(
+    virtual UiActions renderMainWindow(
         const lcf::win::WindowStateSnapshot & snap, float dt,
         lcf::console::Console & console, const PtyViewStatus & pty_status,
         TerminalSession & terminal_session,
         bool has_detached_window, bool show_overlay) = 0;
-    virtual DetachedConsoleActions renderDetachedConsole(
+    virtual UiActions renderDetachedConsole(
         const lcf::win::WindowStateSnapshot & snap, float dt,
         lcf::console::Console & console, const PtyViewStatus & pty_status,
         TerminalSession & terminal_session) = 0;
 };
 
-class UiBackend
-{
-public:
-    virtual ~UiBackend() noexcept = default;
-    [[nodiscard]] virtual std::unique_ptr<UiSurface> createSurface(
-        const lcf::win::platform::WindowHandle & handle,
-        lcf::win::PixelSize pixel_size,
-        float dpi_scale) = 0;
-};
-
 // Swappable factory point: backed by Dear ImGui today, replaceable by lcf::gui without changing app or command logic.
-[[nodiscard]] std::unique_ptr<UiBackend> make_default_ui_backend();
+[[nodiscard]] std::unique_ptr<UiSurface> make_ui_surface(
+    const lcf::win::platform::WindowHandle & handle,
+    lcf::win::PixelSize pixel_size,
+    float dpi_scale);
 
 } // namespace lcf::console_app

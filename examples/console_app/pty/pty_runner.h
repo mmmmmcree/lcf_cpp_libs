@@ -29,6 +29,8 @@ struct PtyViewStatus
     double m_elapsed_seconds = 0.0;
 };
 
+// Runs PseudoTerminal's I/O loop (spawn -> drainReadyIo/wait -> close) on a dedicated thread, accepts caller-thread
+// writeLine/sendSignal/resize controls, and bridges raw output through VtStreamAdapter into the 1D lcf::console view.
 class PtyRunner
 {
 public:
@@ -80,8 +82,7 @@ private:
     lcf::pty::PseudoTerminal m_terminal {};
     VtStreamAdapter m_adapter {};
     std::thread m_io_thread {};
-    mutable std::mutex m_state_mutex {};
-    std::mutex m_request_mutex {};
+    mutable std::mutex m_mutex {};
     std::condition_variable m_idle_cv {};
     PendingRequest m_pending_request {};
     std::string m_working_directory {};

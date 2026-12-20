@@ -8,19 +8,17 @@
 
 namespace lcf::console_app {
 
-// Lightweight streaming bridge from raw ConPTY/POSIX PTY VT bytes to lcf::console's 1D ANSI SGR parser.
-// Preserves SGR colors/styles, '\r' progress overwrites, and '\n' line breaks while normalizing
-// ConPTY cursor-position line advances and replying to DSR/DA terminal queries.
+// Bridges raw ConPTY/POSIX PTY byte streams to lcf::console's 1D ANSI SGR model.
+// Unlike TerminalSession (which feeds raw bytes straight into 2D lcf::vterm), this adapter keeps SGR colors,
+// '\r' progress overwrites, and '\n' line breaks while skipping OSC/cursor noise and answering DSR/DA queries.
 class VtStreamAdapter
 {
 public:
     using emit_fn_t = std::function<void(std::string_view)>;
     using reply_fn_t = std::function<void(std::string_view)>;
-    using title_fn_t = std::function<void(std::string_view)>;
 public:
     void setEmitCallback(emit_fn_t callback) noexcept { m_emit = std::move(callback); }
     void setReplyCallback(reply_fn_t callback) noexcept { m_reply = std::move(callback); }
-    void setTitleCallback(title_fn_t callback) noexcept { m_on_title = std::move(callback); }
     void reset() noexcept;
     void feed(std::string_view raw_bytes);
 private:
@@ -40,16 +38,12 @@ private:
     void finishCsi(char final_byte);
     void handleCursorPosition();
     void handleEraseDisplay();
-    void handleOscChar(char ch);
-    void finishOsc();
 private:
     emit_fn_t m_emit {};
     reply_fn_t m_reply {};
-    title_fn_t m_on_title {};
     Mode m_mode = Mode::eGround;
     std::string m_out {};
     std::string m_csi_raw {};
-    std::string m_osc_raw {};
     std::array<std::uint16_t, 8> m_csi_params {};
     std::size_t m_csi_param_count = 0;
     bool m_csi_has_digit = false;

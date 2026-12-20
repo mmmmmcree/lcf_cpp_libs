@@ -27,6 +27,8 @@ struct TerminalViewStatus
     std::optional<lcf::pty::ExitStatus> m_last_exit {};
 };
 
+// Full 2D terminal emulator loop on a single I/O thread:
+// lcf::pty raw output -> lcf::vterm::VirtualTerminal::feed() -> pull readReplies() -> m_pty.write().
 class TerminalSession
 {
 public:
@@ -83,15 +85,13 @@ private:
     lcf::pty::PseudoTerminal m_pty {};
     lcf::vterm::VirtualTerminal m_vterm {};
     std::thread m_io_thread {};
-    mutable std::mutex m_state_mutex {};
+    mutable std::mutex m_mutex {};
+    // Keeps vterm resize() + post-resize output flush atomic relative to UI readScreen() snapshots.
     mutable std::shared_mutex m_screen_gate_mutex {};
-    std::mutex m_request_mutex {};
-    std::mutex m_paste_mutex {};
     std::condition_variable m_idle_cv {};
     PendingRequest m_pending_request {};
     std::optional<lcf::vterm::TerminalSize> m_pending_resize {};
     std::pmr::string m_output_batch {};
-    std::pmr::string m_paste_scratch {};
     std::string m_working_directory {};
     std::string m_label {};
     lcf::vterm::TerminalSize m_size {100u, 32u};

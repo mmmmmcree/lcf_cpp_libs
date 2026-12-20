@@ -1,3 +1,10 @@
+// Cross-library developer console demo connecting all 6 zero-dependency lcf libraries:
+//   - Main/UI thread : drives lcf::win::Display + Dear ImGui surfaces (main + optional detached window)
+//   - Console I/O    : drains redirected stdout/stderr/stdin into lcf::console::Console
+//   - CLI thread     : executes submitted lines via AppCommands (lcf::cli)
+//   - PtyRunner      : runs shell/REPL processes via lcf::pty -> VtStreamAdapter -> 1D lcf::console
+//   - TerminalSession: runs a shell via lcf::pty -> 2D lcf::vterm::VirtualTerminal -> ScreenBuffer
+
 #include "commands/app_commands.h"
 #include "pty/pty_runner.h"
 #include "terminal/terminal_session.h"
@@ -9,7 +16,6 @@
 #include <vterm/VirtualTerminal.h>
 #include <window/Display.h>
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -24,7 +30,6 @@
 #include <thread>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace lcf::console_app {
 
@@ -80,14 +85,13 @@ bool read_buffer_contains(const con::ReadBuffer & buffer, std::string_view needl
 
 struct WindowHost
 {
-    static WindowHost create(win::Display & display, UiBackend & ui_backend, const win::WindowOptions & options)
+    static WindowHost create(win::Display & display, const win::WindowOptions & options)
     {
         auto expected = display.createWindow(options);
         if (not expected) { return {}; }
         WindowHost host {.m_window = std::move(*expected)};
         const auto snap = host.m_window.getStateSnapshot();
-        host.m_surface = ui_backend.createSurface(
-            host.m_window.getNativeHandle(), snap.getPixelSize(), snap.getContentScale().getX());
+        host.m_surface = make_ui_surface(host.m_window.getNativeHandle(), snap.getPixelSize(), snap.getContentScale().getX());
         if (not host.m_surface) { host.destroy(); }
         return host;
     }
@@ -116,12 +120,6 @@ public:
 
     bool init()
     {
-        m_ui_backend = make_default_ui_backend();
-        if (not m_ui_backend) {
-            log::error("Failed to create UI backend.");
-            return false;
-        }
-
         auto expected_display = win::make_display(win::DisplayOptions {}.setMaxWindows(4).setEventQueueCapacity(512));
         if (not expected_display) {
             log::error("make_display failed: {}", expected_display.error().message());
@@ -144,37 +142,19 @@ public:
         }
         m_console = std::move(*expected_console);
 
-        if (not m_pty_runner.init(m_console, m_display)) {
-            return false;
-        }
-        if (not m_terminal_session.init(m_display)) {
-            return false;
-        }
+        if (not m_pty_runner.init(m_console, m_display)) { return false; }
+        if (not m_terminal_session.init(m_display)) { return false; }
 
-        CommandCallbacks callbacks {
+        m_commands.init(AppHost {
+            .m_console = m_console,
+            .m_pty = m_pty_runner,
+            .m_terminal = m_terminal_session,
             .m_request_quit = [this] {
                 m_running.store(false, std::memory_order_release);
                 m_display.wake();
             },
-            .m_run_progress = [this](int steps, int delay_ms) {
-                this->runProgressDemo(steps, delay_ms);
-            },
-            .m_is_pty_running = [this] { return m_pty_runner.isRunning(); },
-            .m_run_shell = [this](std::string_view cmd) { m_pty_runner.runShellCommand(cmd); },
-            .m_attach_process = [this](std::string_view program, std::span<const std::string> args, std::string_view label) {
-                m_pty_runner.attachProcess(program, args, label);
-            },
-            .m_detach_pty = [this] { m_pty_runner.detach(); },
-            .m_send_pty_eof = [this] { (void)m_pty_runner.sendEof(); },
-            .m_send_pty_line = [this](std::string_view line) { (void)m_pty_runner.writeLine(line); },
-            .m_set_cwd = [this](std::string_view path) {
-                auto result = m_pty_runner.setWorkingDirectory(path);
-                if (result) { m_terminal_session.setWorkingDirectory(*result); }
-                return result;
-            },
-            .m_get_cwd = [this] { return m_pty_runner.getWorkingDirectory(); },
-        };
-        m_commands.init(m_console, std::move(callbacks));
+            .m_run_progress = [this](int steps, int delay_ms) { this->runProgressDemo(steps, delay_ms); },
+        });
 
         m_console.setCompletionProvider([this](con::CompletionContext ctx) {
             return m_commands.completeInput(m_console, ctx);
@@ -194,11 +174,9 @@ public:
         } else {
             win_opts.setSizeRatio(0.65f, 0.65f);
         }
-        if (m_config.m_smoke_mode) {
-            win_opts.addFlags(win::WindowFlags::eHidden);
-        }
+        if (m_config.m_smoke_mode) { win_opts.addFlags(win::WindowFlags::eHidden); }
 
-        m_main = WindowHost::create(m_display, *m_ui_backend, win_opts);
+        m_main = WindowHost::create(m_display, win_opts);
         if (not m_main.isValid()) {
             log::error("Failed to initialize main window or UI surface.");
             return false;
@@ -243,15 +221,17 @@ public:
             const PtyViewStatus pty_status = m_pty_runner.getStatus();
 
             bool want_toggle_detach = false;
-            const auto main_actions = m_main.m_surface->renderMainWindow(
-                m_main.m_window.getStateSnapshot(), dt, m_console, pty_status, m_terminal_session,
-                m_detached.isValid(), m_show_overlay_console);
-            this->handleMainActions(main_actions, want_toggle_detach);
+            this->handleUiActions(
+                m_main.m_surface->renderMainWindow(
+                    m_main.m_window.getStateSnapshot(), dt, m_console, pty_status, m_terminal_session,
+                    m_detached.isValid(), m_show_overlay_console),
+                want_toggle_detach);
 
             if (m_detached.isValid()) {
-                const auto detached_actions = m_detached.m_surface->renderDetachedConsole(
-                    m_detached.m_window.getStateSnapshot(), dt, m_console, pty_status, m_terminal_session);
-                this->handleDetachedActions(detached_actions, want_toggle_detach);
+                this->handleUiActions(
+                    m_detached.m_surface->renderDetachedConsole(
+                        m_detached.m_window.getStateSnapshot(), dt, m_console, pty_status, m_terminal_session),
+                    want_toggle_detach);
             }
             if (want_toggle_detach) { this->toggleDetachedConsole(); }
         }
@@ -314,28 +294,31 @@ private:
         m_main.destroy();
         m_console.detachStandardStreams();
 
-        const bool all_ok = comp_ok and bang_comp_ok and cmd_ok and pty_cmd_ok and
-            pty_finished and pty_exit.has_value() and pty_exit->getCode() == 0 and pty_output_ok and
-            vterm_finished and vterm_exit_ok and vterm_output_ok;
+        const bool all_ok = comp_ok and bang_comp_ok and cmd_ok and pty_cmd_ok
+            and pty_finished and pty_exit.has_value() and pty_exit->getCode() == 0 and pty_output_ok
+            and vterm_finished and vterm_exit_ok and vterm_output_ok;
         if (not all_ok) {
+            int pty_code = -1;
+            if (pty_exit.has_value()) { pty_code = pty_exit->getCode(); }
+            int vterm_code = -1;
+            if (vterm_status.m_last_exit.has_value()) { vterm_code = vterm_status.m_last_exit->getCode(); }
             std::cerr << std::format(
                 "Smoke verification failed (comp={}, bang={}, cmd={}, pty_cmd={}, finished={}, exit={}, output={}, vterm_fin={}, vterm_exit={}, vterm_out={}).\n",
-                comp_ok, bang_comp_ok, cmd_ok, pty_cmd_ok, pty_finished,
-                pty_exit.has_value() ? pty_exit->getCode() : -1, pty_output_ok,
-                vterm_finished, vterm_status.m_last_exit.has_value() ? vterm_status.m_last_exit->getCode() : -1, vterm_output_ok);
+                comp_ok, bang_comp_ok, cmd_ok, pty_cmd_ok, pty_finished, pty_code, pty_output_ok,
+                vterm_finished, vterm_code, vterm_output_ok);
             return 1;
         }
         std::cout << "console_app smoke test succeeded (including lcf::pty and lcf::vterm end-to-end checks).\n";
         return 0;
     }
 
-    void handleMainActions(const MainHostActions & actions, bool & want_toggle_detach)
+    void handleUiActions(const UiActions & actions, bool & want_toggle_detach)
     {
         if (actions.m_log_info) { log::info("Button clicked from GUI host!"); }
         if (actions.m_log_warn) { log::warn("Sample warning via lcf::log"); }
         if (actions.m_log_error) { log::error("Sample error via lcf::log"); }
         if (actions.m_log_rainbow) { log::info<log::rainbow>("Logger TrueColor gradient via lcf::log."); }
-        if (actions.m_request_close_overlay) { m_show_overlay_console = false; }
+        if (actions.m_close_overlay) { m_show_overlay_console = false; }
         if (actions.m_run_shell_command.has_value()) { m_pty_runner.runShellCommand(*actions.m_run_shell_command); }
         if (actions.m_attach_python) {
             const std::array<std::string, 1> args {{"-i"}};
@@ -347,18 +330,11 @@ private:
         if (actions.m_open_terminal_shell) {
             m_show_overlay_console = true;
             m_terminal_session.startDefaultShell();
-            UiSurface * target = m_detached.isValid() ? m_detached.m_surface.get() : m_main.m_surface.get();
+            UiSurface * target = m_main.m_surface.get();
+            if (m_detached.isValid()) { target = m_detached.m_surface.get(); }
             if (target) { target->selectTerminalTab(true); }
         }
-        want_toggle_detach |= actions.m_request_toggle_detach;
-    }
-
-    void handleDetachedActions(const DetachedConsoleActions & actions, bool & want_toggle_detach)
-    {
-        if (actions.m_stop_pty) { (void)m_pty_runner.sendInterrupt(); }
-        if (actions.m_kill_pty) { m_pty_runner.detach(); }
-        if (actions.m_pty_resize.has_value()) { m_pty_runner.resize(*actions.m_pty_resize); }
-        want_toggle_detach |= actions.m_request_toggle_detach;
+        want_toggle_detach |= actions.m_toggle_detach;
     }
 
     void runProgressDemo(int steps, int delay_ms)
@@ -397,7 +373,7 @@ private:
             return;
         }
         m_detached = WindowHost::create(
-            m_display, *m_ui_backend,
+            m_display,
             win::WindowOptions {}.setTitle("lcf::console_app (Detached)").setLogicalSize({760u, 480u}));
     }
 
@@ -421,7 +397,8 @@ private:
                 } else if constexpr (std::is_same_v<T, win::KeyPressedEvent>) {
                     if (not is_main) { return; }
                     if (payload.getKey() == win::KeyCode::eF11) {
-                        const auto mode = m_main.m_window.getStateSnapshot().isFullscreen() ? win::WindowMode::eWindowed : win::WindowMode::eFullscreen;
+                        win::WindowMode mode = win::WindowMode::eFullscreen;
+                        if (m_main.m_window.getStateSnapshot().isFullscreen()) { mode = win::WindowMode::eWindowed; }
                         m_main.m_window.setMode(mode);
                     } else if (payload.getKey() == win::KeyCode::eGrave) {
                         if (win::utils::has_flags(payload.getModifiers(), win::KeyModifierFlags::eControl)
@@ -439,7 +416,6 @@ private:
     }
 private:
     LaunchConfig m_config {};
-    std::unique_ptr<UiBackend> m_ui_backend {};
     win::Display m_display {};
     WakeSignal m_input_wake {};
     con::Console m_console {};
@@ -496,5 +472,6 @@ int main(int argc, char ** argv)
     }
 
     lcf::console_app::ConsoleAppSession session {std::move(config)};
-    return session.init() ? session.run() : 1;
+    if (not session.init()) { return 1; }
+    return session.run();
 }

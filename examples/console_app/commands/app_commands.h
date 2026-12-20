@@ -5,31 +5,29 @@
 
 #include <array>
 #include <cstddef>
-#include <expected>
 #include <functional>
 #include <memory_resource>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace lcf::console_app {
 
-struct CommandCallbacks
+class PtyRunner;
+class TerminalSession;
+
+struct AppHost
 {
+    lcf::console::Console & m_console;
+    PtyRunner & m_pty;
+    TerminalSession & m_terminal;
     std::function<void()> m_request_quit {};
     std::function<void(int steps, int delay_ms)> m_run_progress {};
-    std::function<bool()> m_is_pty_running {};
-    std::function<void(std::string_view command_line)> m_run_shell {};
-    std::function<void(std::string_view program, std::span<const std::string> args, std::string_view label)> m_attach_process {};
-    std::function<void()> m_detach_pty {};
-    std::function<void()> m_send_pty_eof {};
-    std::function<void(std::string_view line)> m_send_pty_line {};
-    std::function<std::expected<std::string, std::string>(std::string_view path)> m_set_cwd {};
-    std::function<std::string()> m_get_cwd {};
 };
 
+// Registers slash-commands (/help, /log, /run, /attach, /cd, ...) in lcf::cli::CommandRegistry
+// and bridges tab completion + line execution with lcf::console and PtyRunner.
 class AppCommands
 {
 public:
@@ -37,10 +35,9 @@ public:
     AppCommands(const AppCommands &) = delete;
     AppCommands & operator=(const AppCommands &) = delete;
 
-    void init(const lcf::console::Console & console, CommandCallbacks callbacks);
+    void init(AppHost host);
     bool executeLine(std::string_view line);
-    lcf::console::CompletionResult completeInput(
-        const lcf::console::Console & console, lcf::console::CompletionContext ctx);
+    lcf::console::CompletionResult completeInput(const lcf::console::Console & console, lcf::console::CompletionContext ctx);
 private:
     void registerPtyCommands(lcf::cli::CommandRegistry & registry);
     void completeBangCommand(std::string_view prefix, lcf::console::CompletionResult & out) const;
@@ -50,7 +47,10 @@ private:
     std::pmr::monotonic_buffer_resource m_arena {m_arena_storage.data(), m_arena_storage.size()};
     std::optional<lcf::cli::CommandRegistry> m_registry {};
     lcf::console::HistoryBuffer m_history_buffer {};
-    CommandCallbacks m_callbacks {};
+    PtyRunner * m_pty_p = nullptr;
+    TerminalSession * m_terminal_p = nullptr;
+    std::function<void()> m_request_quit {};
+    std::function<void(int steps, int delay_ms)> m_run_progress {};
     std::string m_help_target {};
     std::string m_log_level {};
     std::string m_log_message {};

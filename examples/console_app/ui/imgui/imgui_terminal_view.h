@@ -10,25 +10,20 @@
 #include <string>
 #include <utility>
 
+namespace lcf::console_app { struct UiActions; }
+
 namespace lcf::console_app::imgui_backend {
 
-struct TerminalViewActions
-{
-    bool m_request_toggle_detach = false;
-    bool m_request_close_overlay = false;
-};
-
+// Dear ImGui 2D canvas over TerminalSession: renders lcf::vterm::ScreenBuffer and forwards key/mouse/paste input.
 class ImGuiTerminalView
 {
 public:
-    TerminalViewActions draw(TerminalSession & session, bool is_detached);
+    void draw(TerminalSession & session, bool is_detached, UiActions & actions);
     void clearFocus(TerminalSession & session);
     void requestFocus() noexcept { m_focus_next = true; }
     bool wantsKeyboard() const noexcept { return m_focused; }
 private:
-    void drawToolbar(
-        TerminalSession & session, const TerminalViewStatus & status,
-        bool is_detached, TerminalViewActions & actions);
+    void drawToolbar(TerminalSession & session, const TerminalViewStatus & status, bool is_detached, UiActions & actions);
     void syncScreen(TerminalSession & session, const TerminalViewStatus & status, float avail_w, float avail_h, float cell_w, float cell_h);
     void drawGrid(float origin_x, float origin_y, float cell_w, float cell_h) const;
     void drawCursor(float origin_x, float origin_y, float cell_w, float cell_h) const;

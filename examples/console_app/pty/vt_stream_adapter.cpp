@@ -2,14 +2,14 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 
 namespace lcf::console_app {
 
 namespace {
 
-constexpr std::uint16_t k_max_csi_param = 65535u;
+constexpr std::uint16_t k_max_csi_param = std::numeric_limits<std::uint16_t>::max();
 constexpr std::size_t k_max_space_fill = 16u;
-constexpr std::size_t k_max_osc_bytes = 256u;
 constexpr std::string_view k_dsr_cursor_reply = "\x1B[1;1R";
 constexpr std::string_view k_da1_reply = "\x1B[?1;2c";
 
@@ -26,7 +26,6 @@ void VtStreamAdapter::reset() noexcept
     m_mode = Mode::eGround;
     m_out.clear();
     m_csi_raw.clear();
-    m_osc_raw.clear();
     m_csi_params.fill(0u);
     m_csi_param_count = 0u;
     m_csi_has_digit = false;
@@ -44,10 +43,13 @@ void VtStreamAdapter::feed(std::string_view raw_bytes)
             case Mode::eGround: { this->handleGroundChar(ch); } break;
             case Mode::eEscape: { this->handleEscapeChar(ch); } break;
             case Mode::eCsi: { this->handleCsiChar(ch); } break;
-            case Mode::eOsc: { this->handleOscChar(ch); } break;
+            case Mode::eOsc: {
+                if (ch == '\x07') { m_mode = Mode::eGround; }
+                else if (ch == '\x1B') { m_mode = Mode::eOscEscape; }
+            } break;
             case Mode::eOscEscape: {
-                if (ch == '\\') { this->finishOsc(); }
-                else { m_mode = Mode::eOsc; }
+                if (ch == '\\') { m_mode = Mode::eGround; }
+                else if (ch != '\x1B') { m_mode = Mode::eOsc; }
             } break;
         }
     }
@@ -91,7 +93,6 @@ void VtStreamAdapter::handleEscapeChar(char ch)
     }
     if (ch == ']') {
         m_mode = Mode::eOsc;
-        m_osc_raw.clear();
         return;
     }
     m_mode = Mode::eGround;
@@ -130,7 +131,7 @@ void VtStreamAdapter::finishCsi(char final_byte)
     if (m_csi_private) { return; }
 
     switch (final_byte) {
-        case 'm': { m_out.append(m_csi_raw); } break;
+        case 'm':
         case 'K': { m_out.append(m_csi_raw); } break;
         case 'J': { this->handleEraseDisplay(); } break;
         case 'H':
@@ -167,11 +168,8 @@ void VtStreamAdapter::handleCursorPosition()
         m_last_row = row;
         return;
     }
-    if (row > m_last_row) {
-        m_out.push_back('\n');
-    } else if (row == m_last_row and col == 1u) {
-        m_out.push_back('\r');
-    }
+    if (row > m_last_row) { m_out.push_back('\n'); }
+    else if (row == m_last_row and col == 1u) { m_out.push_back('\r'); }
     m_last_row = row;
 }
 
@@ -180,25 +178,6 @@ void VtStreamAdapter::handleEraseDisplay()
     // Ignore ConPTY's initial clear-screen noise before visible output so existing console logs stay intact.
     if (not m_seen_visible_output) { return; }
     if (m_csi_params[0] == 2u or m_csi_params[0] == 3u) { m_out.append(m_csi_raw); }
-}
-
-void VtStreamAdapter::handleOscChar(char ch)
-{
-    if (ch == '\x07') { this->finishOsc(); return; }
-    if (ch == '\x1B') { m_mode = Mode::eOscEscape; return; }
-    if (m_osc_raw.size() < k_max_osc_bytes) { m_osc_raw.push_back(ch); }
-}
-
-void VtStreamAdapter::finishOsc()
-{
-    m_mode = Mode::eGround;
-    if (not m_on_title) { return; }
-    const std::size_t sep = m_osc_raw.find(';');
-    if (sep == std::string::npos) { return; }
-    const std::string_view code {m_osc_raw.data(), sep};
-    if (code == "0" or code == "2") {
-        m_on_title(std::string_view {m_osc_raw}.substr(sep + 1u));
-    }
 }
 
 } // namespace lcf::console_app

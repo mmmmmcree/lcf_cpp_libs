@@ -263,9 +263,8 @@ public:
                 if (not api.loadX11()) { return false; }
                 m_x11_display = api.x_open_display(nullptr);
                 if (not m_x11_display) { return false; }
-                dpy = api.get_platform_display
-                    ? api.get_platform_display(k_egl_platform_x11_khr, m_x11_display, nullptr)
-                    : api.get_display(m_x11_display);
+                if (api.get_platform_display) { dpy = api.get_platform_display(k_egl_platform_x11_khr, m_x11_display, nullptr); }
+                else { dpy = api.get_display(m_x11_display); }
                 if (not choose_and_init_display(dpy)) { return false; }
                 m_egl_surface = api.create_window_surface(
                     m_egl_display, config, static_cast<EGLNativeWindowType>(native.getWindow()), nullptr);
