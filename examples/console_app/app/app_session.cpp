@@ -148,18 +148,15 @@ int AppSession::run()
         con::Console & console = m_console_host.getConsole();
 
         bool want_toggle_detach = false;
-        this->handleUiActions(
-            m_main.m_surface->renderMainWindow(
-                m_main.m_window.getStateSnapshot(), dt, console, console_pty_status,
-                m_terminal.getEmulator(), terminal_status, m_detached.isValid(), m_show_overlay_console),
-            want_toggle_detach);
-
+        auto main_window_ui_actions = m_main.m_surface->renderMainWindow(
+            m_main.m_window.getStateSnapshot(), dt, console, console_pty_status,
+            m_terminal.getEmulator(), terminal_status, m_detached.isValid(), m_show_overlay_console);
+        this->handleUiActions(main_window_ui_actions, want_toggle_detach);
         if (m_detached.isValid()) {
-            this->handleUiActions(
-                m_detached.m_surface->renderDetachedConsole(
-                    m_detached.m_window.getStateSnapshot(), dt, console, console_pty_status,
-                    m_terminal.getEmulator(), terminal_status),
-                want_toggle_detach);
+            auto detached_window_ui_actions = m_detached.m_surface->renderDetachedConsole(
+                m_detached.m_window.getStateSnapshot(), dt, console, console_pty_status,
+                m_terminal.getEmulator(), terminal_status);
+            this->handleUiActions(detached_window_ui_actions, want_toggle_detach);
         }
         if (want_toggle_detach) { this->toggleDetachedConsole(); }
     }
@@ -194,7 +191,19 @@ void AppSession::handleUiActions(const UiActions & actions, bool & want_toggle_d
     }
     if (actions.m_stop_console_pty) { (void)m_console_pty.sendInterrupt(); }
     if (actions.m_kill_console_pty) { m_console_pty.detach(); }
-    if (actions.m_console_grid_resize.has_value()) { m_console_pty.resize(*actions.m_console_grid_resize); }
+
+    con::Console & console = m_console_host.getConsole();
+    if (actions.m_console.m_clear_output) { console.clear(con::ConsoleClearFlags::eOutput); }
+    if (actions.m_console.m_mirror_host_output.has_value()) {
+        if (*actions.m_console.m_mirror_host_output) { console.removeFlags(con::ConsoleFlags::eNoHostOutput); }
+        else { console.addFlags(con::ConsoleFlags::eNoHostOutput); }
+    }
+    if (actions.m_console.m_trigger_interrupt) { console.triggerInterrupt(); }
+    if (actions.m_console.m_submit_line.has_value()) {
+        console.setInputText(*actions.m_console.m_submit_line);
+        console.applyAction(con::EditAction::eSubmit);
+    }
+    if (actions.m_console.m_grid_resize.has_value()) { m_console_pty.resize(*actions.m_console.m_grid_resize); }
 
     TerminalInputActions terminal_actions = actions.m_terminal;
     if (actions.m_open_terminal_shell) {

@@ -37,6 +37,15 @@ struct TerminalStatus
     std::optional<int> m_last_exit_code {};
 };
 
+struct ConsoleInputActions
+{
+    bool m_clear_output = false;
+    bool m_trigger_interrupt = false;
+    std::optional<bool> m_mirror_host_output {};
+    std::optional<std::string> m_submit_line {};
+    std::optional<GridDimensions> m_grid_resize {};
+};
+
 struct TerminalInputActions
 {
     bool m_start_default_shell = false;
@@ -64,7 +73,7 @@ struct UiActions
     bool m_attach_python = false;
     bool m_open_terminal_shell = false;
     std::optional<std::string> m_run_shell_command {};
-    std::optional<GridDimensions> m_console_grid_resize {};
+    ConsoleInputActions m_console {};
     TerminalInputActions m_terminal {};
 };
 

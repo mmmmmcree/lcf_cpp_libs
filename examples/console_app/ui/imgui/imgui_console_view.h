@@ -18,7 +18,9 @@ inline constexpr std::size_t k_input_buffer_bytes = 1024u;
 inline constexpr std::size_t k_filter_buffer_bytes = 128u;
 
 // Dear ImGui view over lcf::console::Console: reads styled lines via revision-gated ReadBuffer
-// (skips locking when unchanged) and feeds line-editing / completion requests back into Console.
+// (skips locking when unchanged), emits business/cross-thread actions (Submit, Clear, Mirror,
+// Interrupt, GridResize) via UiActions::m_console for AppSession::handleUiActions(), and keeps only
+// synchronous local line-editor/completion sync inside handleInputCallback().
 class ImGuiConsoleView
 {
 public:
@@ -32,10 +34,10 @@ private:
 
     static int on_input_callback(ImGuiInputTextCallbackData * data);
 
-    void drawToolbar(lcf::console::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions);
+    void drawToolbar(const lcf::console::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions);
     GridDimensions drawOutputRegion(float footer_height);
     void drawCompletionBar();
-    void drawInputBar(lcf::console::Console & console, std::string_view prompt, bool pty_running);
+    void drawInputBar(lcf::console::Console & console, std::string_view prompt, bool pty_running, ConsoleInputActions & console_actions);
     int handleInputCallback(ImGuiInputTextCallbackData & data, lcf::console::Console & console);
     void refreshCompletions(lcf::console::Console & console);
     void applyCandidate(ImGuiInputTextCallbackData & data, lcf::console::Console & console, std::size_t index);

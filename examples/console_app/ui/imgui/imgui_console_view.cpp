@@ -165,7 +165,7 @@ void ImGuiConsoleView::draw(con::Console & console, const ConsoleProcessStatus &
     const GridDimensions measured_size = this->drawOutputRegion(footer_height);
     if (not measured_size.isEmpty() and measured_size != m_last_reported_size) {
         m_last_reported_size = measured_size;
-        actions.m_console_grid_resize = measured_size;
+        actions.m_console.m_grid_resize = measured_size;
     }
     ImGui::Separator();
 
@@ -173,7 +173,7 @@ void ImGuiConsoleView::draw(con::Console & console, const ConsoleProcessStatus &
         this->drawCompletionBar();
         ImGui::Separator();
     }
-    this->drawInputBar(console, prompt, process_status.m_running);
+    this->drawInputBar(console, prompt, process_status.m_running, actions.m_console);
 }
 
 int ImGuiConsoleView::on_input_callback(ImGuiInputTextCallbackData * data)
@@ -183,15 +183,14 @@ int ImGuiConsoleView::on_input_callback(ImGuiInputTextCallbackData * data)
     return ctx_p->m_view_p->handleInputCallback(*data, *ctx_p->m_console_p);
 }
 
-void ImGuiConsoleView::drawToolbar(con::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions)
+void ImGuiConsoleView::drawToolbar(const con::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions)
 {
     const con::ConsoleSnapshot snapshot = console.getSnapshot();
-    if (ImGui::Button("Clear")) { console.clear(con::ConsoleClearFlags::eOutput); }
+    if (ImGui::Button("Clear")) { actions.m_console.m_clear_output = true; }
     ImGui::SameLine();
     bool mirror_host = not con::utils::has_flags(snapshot.getFlags(), con::ConsoleFlags::eNoHostOutput);
     if (ImGui::Checkbox("Mirror Terminal", &mirror_host)) {
-        if (mirror_host) { console.removeFlags(con::ConsoleFlags::eNoHostOutput); }
-        else { console.addFlags(con::ConsoleFlags::eNoHostOutput); }
+        actions.m_console.m_mirror_host_output = mirror_host;
     }
     ImGui::SameLine();
     ImGui::Checkbox("Auto-scroll", &m_auto_scroll);
@@ -274,7 +273,7 @@ void ImGuiConsoleView::drawCompletionBar()
     }
 }
 
-void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view prompt, bool pty_running)
+void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view prompt, bool pty_running, ConsoleInputActions & console_actions)
 {
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, k_prompt_color);
@@ -336,14 +335,13 @@ void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view pro
         }
     }
     if (window_focused and ImGui::GetIO().KeyCtrl and ImGui::IsKeyPressed(ImGuiKey_C)) {
-        console.triggerInterrupt();
+        console_actions.m_trigger_interrupt = true;
     }
 
     ImGui::SameLine();
     const bool send_clicked = ImGui::Button("Send", ImVec2(-1.0f, 0.0f));
     if (submitted or send_clicked) {
-        console.setInputText(typed_text);
-        console.applyAction(con::EditAction::eSubmit);
+        console_actions.m_submit_line.emplace(typed_text);
         m_input_buffer[0] = '\0';
         m_completion = {};
         m_selected_candidate = 0u;
