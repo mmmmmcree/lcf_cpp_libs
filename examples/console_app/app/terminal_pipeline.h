@@ -24,8 +24,8 @@ public:
 public:
     bool init(
         WorkspaceState & workspace,
-        lcf::vterm::utils::AnyWakeableRef screen_wake,
-        lcf::pty::utils::AnyWakeableRef pty_wake);
+        lcf::vterm::utils::AnyWakeableRef screen_wake_target,
+        lcf::pty::utils::AnyWakeableRef pty_wake_target);
     void shutdown();
 
     void startDefaultShell();

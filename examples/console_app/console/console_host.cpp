@@ -17,11 +17,11 @@ std::expected<void, std::error_code> ConsoleHost::init(const ConsoleHostOptions 
     if (options.m_flags != con::ConsoleFlags::eNone) {
         console_options.addFlags(options.m_flags);
     }
-    if (options.m_output_wake) {
-        console_options.setWakeTarget(con::WakeTargetKind::eOutput, options.m_output_wake);
+    if (options.m_output_wake_target) {
+        console_options.setWakeTarget(con::WakeTargetKind::eOutput, options.m_output_wake_target);
     }
-    if (options.m_input_wake) {
-        console_options.setWakeTarget(con::WakeTargetKind::eInput, options.m_input_wake);
+    if (options.m_input_wake_target) {
+        console_options.setWakeTarget(con::WakeTargetKind::eInput, options.m_input_wake_target);
     }
 
     auto expected_console = con::make_console(console_options);

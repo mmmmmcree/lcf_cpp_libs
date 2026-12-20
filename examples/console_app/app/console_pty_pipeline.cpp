@@ -30,7 +30,7 @@ std::string build_session_prompt(std::string_view label, bool attached_repl)
 
 } // namespace
 
-bool ConsolePtyPipeline::init(con::Console & console, WorkspaceState & workspace, pty::utils::AnyWakeableRef ui_wake)
+bool ConsolePtyPipeline::init(con::Console & console, WorkspaceState & workspace, pty::utils::AnyWakeableRef ui_wake_target)
 {
     m_console_p = &console;
     m_workspace_p = &workspace;
@@ -45,9 +45,9 @@ bool ConsolePtyPipeline::init(con::Console & console, WorkspaceState & workspace
 
     PtyProcessOptions options {
         .m_initial_size = {100u, 30u},
-        .m_resize_settle = std::chrono::milliseconds(0),
+        .m_resize_settle_delay = std::chrono::milliseconds(0),
         .m_restart_if_running = false,
-        .m_ui_wake = ui_wake,
+        .m_wake_target = ui_wake_target,
     };
     PtyCallbacks callbacks {
         .m_on_pre_spawn = [this](pty::TerminalSize) { m_adapter.reset(); },

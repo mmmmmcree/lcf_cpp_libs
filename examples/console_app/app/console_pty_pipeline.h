@@ -26,7 +26,7 @@ public:
     ConsolePtyPipeline(const ConsolePtyPipeline &) = delete;
     ConsolePtyPipeline & operator=(const ConsolePtyPipeline &) = delete;
 public:
-    bool init(lcf::console::Console & console, WorkspaceState & workspace, lcf::pty::utils::AnyWakeableRef ui_wake);
+    bool init(lcf::console::Console & console, WorkspaceState & workspace, lcf::pty::utils::AnyWakeableRef ui_wake_target);
     void shutdown();
 
     void runShellCommand(std::string_view command_line);

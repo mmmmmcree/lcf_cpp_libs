@@ -22,7 +22,7 @@ struct LaunchConfig
     std::string m_title = "lcf::console_app (~ Console / F11 Fullscreen)";
     std::optional<std::uint32_t> m_width {};
     std::optional<std::uint32_t> m_height {};
-    std::optional<std::string> m_terminal_cmd {};
+    std::optional<std::string> m_terminal_command {};
     bool m_smoke_mode = false;
 };
 
@@ -77,16 +77,16 @@ private:
 private:
     LaunchConfig m_config {};
     lcf::win::Display m_display {};
-    WakeSignal m_input_wake {};
+    WakeSignal m_cli_wake_signal {};
     WorkspaceState m_workspace {};
     ConsoleHost m_console_host {};
-    ConsolePtyPipeline m_console_pty {};
-    TerminalPipeline m_terminal {};
+    ConsolePtyPipeline m_console_pty_pipeline {};
+    TerminalPipeline m_terminal_pipeline {};
     InputRouter m_input_router {};
-    WindowHost m_main {};
-    WindowHost m_detached {};
+    WindowHost m_main_host {};
+    WindowHost m_detached_host {};
     std::atomic<bool> m_running {true};
-    std::atomic<bool> m_interrupted {false};
+    std::atomic<bool> m_progress_interrupted {false};
     bool m_show_overlay_console = true;
 };
 

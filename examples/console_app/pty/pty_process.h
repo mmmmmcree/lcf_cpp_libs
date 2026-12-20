@@ -24,9 +24,9 @@ lcf::pty::SpawnOptions make_default_shell_options(std::string_view working_direc
 struct PtyProcessOptions
 {
     lcf::pty::TerminalSize m_initial_size {100u, 30u};
-    std::chrono::milliseconds m_resize_settle {0};
+    std::chrono::milliseconds m_resize_settle_delay {0};
     bool m_restart_if_running = false;
-    lcf::pty::utils::AnyWakeableRef m_ui_wake {};
+    lcf::pty::utils::AnyWakeableRef m_wake_target {};
 };
 
 struct PtyCallbacks
@@ -96,7 +96,7 @@ private:
     void onPtyOutput(std::string_view raw_chunk);
     void onPtyExit(lcf::pty::ExitStatus status);
     void postRequest(PendingRequest request);
-    void notifyUi() const noexcept;
+    void notifyWakeTarget() const noexcept;
 private:
     PtyProcessOptions m_options {};
     PtyCallbacks m_callbacks {};
@@ -107,8 +107,8 @@ private:
     PendingRequest m_pending_request {};
     std::optional<lcf::pty::TerminalSize> m_pending_resize {};
     std::string m_label {};
-    lcf::pty::TerminalSize m_size {100u, 30u};
-    lcf::pty::TerminalSize m_pty_size {0u, 0u};
+    lcf::pty::TerminalSize m_target_size {100u, 30u};
+    lcf::pty::TerminalSize m_active_pty_size {0u, 0u};
     std::chrono::steady_clock::time_point m_started_at {};
     std::optional<lcf::pty::ExitStatus> m_last_exit {};
     bool m_started_once = false;

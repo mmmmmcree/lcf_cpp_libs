@@ -22,7 +22,7 @@ int main(int argc, char ** argv)
     launch_root.addOption("--title", config.m_title, "Main window title");
     launch_root.addOption("--width", config.m_width, "Initial logical window width");
     launch_root.addOption("--height", config.m_height, "Initial logical window height");
-    launch_root.addOption("--terminal-cmd", config.m_terminal_cmd, "Open Terminal tab and run a shell command on startup");
+    launch_root.addOption("--terminal-cmd", config.m_terminal_command, "Open Terminal tab and run a shell command on startup");
 
     const auto parsed = cli::utils::parse_argv(launch_registry, argc, argv);
     if (not parsed) {

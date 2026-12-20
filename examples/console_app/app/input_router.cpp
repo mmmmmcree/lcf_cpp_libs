@@ -84,9 +84,9 @@ void InputRouter::init(InputRouterHost host)
 {
     m_console_pty_p = &host.m_console_pty;
     m_workspace_p = &host.m_workspace;
-    m_notify_ui = std::move(host.m_notify_ui);
-    m_request_quit = std::move(host.m_request_quit);
-    m_run_progress = std::move(host.m_run_progress);
+    m_on_workspace_changed = std::move(host.m_on_workspace_changed);
+    m_on_quit_requested = std::move(host.m_on_quit_requested);
+    m_on_run_progress = std::move(host.m_on_run_progress);
     m_history_buffer.reserve(host.m_console.getHistoryBufferCapacity());
 
     m_commands.init(CommandHandler {
@@ -96,7 +96,7 @@ void InputRouter::init(InputRouterHost host)
         .m_on_stderr = [](std::string_view text) { std::cerr << text << '\n' << std::flush; },
         .m_on_colors = [] { log::info<log::rainbow>("Logger TrueColor gradient via lcf::log."); },
         .m_on_progress = [this](int steps, int delay_ms) {
-            if (m_run_progress) { m_run_progress(steps, delay_ms); }
+            if (m_on_run_progress) { m_on_run_progress(steps, delay_ms); }
         },
         .m_on_run_shell = [this](std::string_view command_line) { m_console_pty_p->runShellCommand(command_line); },
         .m_on_attach = [this](std::string_view program, const std::vector<std::string> & args, std::string_view label) {
@@ -122,7 +122,7 @@ void InputRouter::init(InputRouterHost host)
                 return;
             }
             if (const auto updated = m_workspace_p->changeWorkingDirectory(target)) {
-                if (m_notify_ui) { m_notify_ui(); }
+                if (m_on_workspace_changed) { m_on_workspace_changed(); }
                 log::info("cwd: {}", *updated);
             } else {
                 log::warn("{}", updated.error());
@@ -132,7 +132,7 @@ void InputRouter::init(InputRouterHost host)
         .m_on_clear = [] { std::cout << "\x1b[2J" << std::flush; },
         .m_on_quit = [this] {
             log::info("Shutdown requested from CLI.");
-            if (m_request_quit) { m_request_quit(); }
+            if (m_on_quit_requested) { m_on_quit_requested(); }
         },
         .m_get_working_directory = [this] { return m_workspace_p->getWorkingDirectory(); },
     });

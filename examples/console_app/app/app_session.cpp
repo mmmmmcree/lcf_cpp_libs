@@ -58,8 +58,8 @@ bool AppSession::init()
 
     ConsoleHostOptions console_options {
         .m_redirect_streams = con::StandardStreamFlags::eAll,
-        .m_output_wake = m_display,
-        .m_input_wake = m_input_wake,
+        .m_output_wake_target = m_display,
+        .m_input_wake_target = m_cli_wake_signal,
         .m_start_io_thread = not m_config.m_smoke_mode,
     };
     if (m_config.m_smoke_mode) {
@@ -73,30 +73,30 @@ bool AppSession::init()
     }
 
     con::Console & console = m_console_host.getConsole();
-    if (not m_console_pty.init(console, m_workspace, m_display)) { return false; }
-    if (not m_terminal.init(m_workspace, m_display, m_display)) { return false; }
+    if (not m_console_pty_pipeline.init(console, m_workspace, m_display)) { return false; }
+    if (not m_terminal_pipeline.init(m_workspace, m_display, m_display)) { return false; }
 
     m_input_router.init(InputRouterHost {
         .m_console = console,
-        .m_console_pty = m_console_pty,
+        .m_console_pty = m_console_pty_pipeline,
         .m_workspace = m_workspace,
-        .m_notify_ui = [this] { m_display.wake(); },
-        .m_request_quit = [this] {
+        .m_on_workspace_changed = [this] { m_display.wake(); },
+        .m_on_quit_requested = [this] {
             m_running.store(false, std::memory_order_release);
             m_display.wake();
         },
-        .m_run_progress = [this](int steps, int delay_ms) { this->runProgressDemo(steps, delay_ms); },
+        .m_on_run_progress = [this](int steps, int delay_ms) { this->runProgressDemo(steps, delay_ms); },
     });
 
     console.setCompletionProvider([this](con::CompletionContext ctx) {
         return m_input_router.completeInput(m_console_host.getConsole(), ctx);
     });
     console.setInterruptCallback([this] {
-        if (m_console_pty.isRunning()) {
-            (void)m_console_pty.sendInterrupt();
+        if (m_console_pty_pipeline.isRunning()) {
+            (void)m_console_pty_pipeline.sendInterrupt();
             return;
         }
-        m_interrupted.store(true, std::memory_order_release);
+        m_progress_interrupted.store(true, std::memory_order_release);
     });
 
     win::WindowOptions win_opts;
@@ -108,14 +108,14 @@ bool AppSession::init()
     }
     if (m_config.m_smoke_mode) { win_opts.addFlags(win::WindowFlags::eHidden); }
 
-    m_main = WindowHost::create(m_display, win_opts);
-    if (not m_main.isValid()) {
+    m_main_host = WindowHost::create(m_display, win_opts);
+    if (not m_main_host.isValid()) {
         log::error("Failed to initialize main window or UI surface.");
         return false;
     }
-    if (not m_config.m_smoke_mode and m_config.m_terminal_cmd.has_value()) {
-        m_terminal.startShellCommand(*m_config.m_terminal_cmd);
-        m_main.m_surface->selectTerminalTab(true);
+    if (not m_config.m_smoke_mode and m_config.m_terminal_command.has_value()) {
+        m_terminal_pipeline.startShellCommand(*m_config.m_terminal_command);
+        m_main_host.m_surface->selectTerminalTab(true);
     }
     return true;
 }
@@ -132,7 +132,7 @@ int AppSession::run()
                 if (not m_input_router.executeLine(*line)) { return; }
             }
             if (not m_running.load(std::memory_order_acquire)) { break; }
-            m_input_wake.wait();
+            m_cli_wake_signal.wait();
         }
     });
 
@@ -143,26 +143,26 @@ int AppSession::run()
 
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::chrono::duration<float>(now - std::exchange(last_frame, now)).count();
-        const ConsoleProcessStatus console_pty_status = m_console_pty.getViewStatus();
-        const TerminalStatus terminal_status = m_terminal.getViewStatus();
+        const ConsoleProcessStatus console_pty_status = m_console_pty_pipeline.getViewStatus();
+        const TerminalStatus terminal_status = m_terminal_pipeline.getViewStatus();
         con::Console & console = m_console_host.getConsole();
 
         bool want_toggle_detach = false;
-        auto main_window_ui_actions = m_main.m_surface->renderMainWindow(
-            m_main.m_window.getStateSnapshot(), dt, console, console_pty_status,
-            m_terminal.getEmulator(), terminal_status, m_detached.isValid(), m_show_overlay_console);
+        auto main_window_ui_actions = m_main_host.m_surface->renderMainWindow(
+            m_main_host.m_window.getStateSnapshot(), dt, console, console_pty_status,
+            m_terminal_pipeline.getEmulator(), terminal_status, m_detached_host.isValid(), m_show_overlay_console);
         this->handleUiActions(main_window_ui_actions, want_toggle_detach);
-        if (m_detached.isValid()) {
-            auto detached_window_ui_actions = m_detached.m_surface->renderDetachedConsole(
-                m_detached.m_window.getStateSnapshot(), dt, console, console_pty_status,
-                m_terminal.getEmulator(), terminal_status);
+        if (m_detached_host.isValid()) {
+            auto detached_window_ui_actions = m_detached_host.m_surface->renderDetachedConsole(
+                m_detached_host.m_window.getStateSnapshot(), dt, console, console_pty_status,
+                m_terminal_pipeline.getEmulator(), terminal_status);
             this->handleUiActions(detached_window_ui_actions, want_toggle_detach);
         }
         if (want_toggle_detach) { this->toggleDetachedConsole(); }
     }
 
     m_running.store(false, std::memory_order_release);
-    m_input_wake.wake();
+    m_cli_wake_signal.wake();
     cli_thread.join();
     this->shutdownSubsystems();
     return 0;
@@ -170,10 +170,10 @@ int AppSession::run()
 
 void AppSession::shutdownSubsystems()
 {
-    m_terminal.shutdown();
-    m_console_pty.shutdown();
-    m_detached.destroy();
-    m_main.destroy();
+    m_terminal_pipeline.shutdown();
+    m_console_pty_pipeline.shutdown();
+    m_detached_host.destroy();
+    m_main_host.destroy();
     m_console_host.shutdown();
 }
 
@@ -184,13 +184,13 @@ void AppSession::handleUiActions(const UiActions & actions, bool & want_toggle_d
     if (actions.m_log_error) { log::error("Sample error via lcf::log"); }
     if (actions.m_log_rainbow) { log::info<log::rainbow>("Logger TrueColor gradient via lcf::log."); }
     if (actions.m_close_overlay) { m_show_overlay_console = false; }
-    if (actions.m_run_shell_command.has_value()) { m_console_pty.runShellCommand(*actions.m_run_shell_command); }
+    if (actions.m_run_shell_command.has_value()) { m_console_pty_pipeline.runShellCommand(*actions.m_run_shell_command); }
     if (actions.m_attach_python) {
         const std::array<std::string, 1> args {{"-i"}};
-        m_console_pty.attachProcess("python", args, "python -i");
+        m_console_pty_pipeline.attachProcess("python", args, "python -i");
     }
-    if (actions.m_stop_console_pty) { (void)m_console_pty.sendInterrupt(); }
-    if (actions.m_kill_console_pty) { m_console_pty.detach(); }
+    if (actions.m_stop_console_pty) { (void)m_console_pty_pipeline.sendInterrupt(); }
+    if (actions.m_kill_console_pty) { m_console_pty_pipeline.detach(); }
 
     con::Console & console = m_console_host.getConsole();
     if (actions.m_console.m_clear_output) { console.clear(con::ConsoleClearFlags::eOutput); }
@@ -203,17 +203,17 @@ void AppSession::handleUiActions(const UiActions & actions, bool & want_toggle_d
         console.setInputText(*actions.m_console.m_submit_line);
         console.applyAction(con::EditAction::eSubmit);
     }
-    if (actions.m_console.m_grid_resize.has_value()) { m_console_pty.resize(*actions.m_console.m_grid_resize); }
+    if (actions.m_console.m_grid_resize.has_value()) { m_console_pty_pipeline.resize(*actions.m_console.m_grid_resize); }
 
     TerminalInputActions terminal_actions = actions.m_terminal;
     if (actions.m_open_terminal_shell) {
         m_show_overlay_console = true;
         terminal_actions.m_start_default_shell = true;
-        UiSurface * target_p = m_main.m_surface.get();
-        if (m_detached.isValid()) { target_p = m_detached.m_surface.get(); }
+        UiSurface * target_p = m_main_host.m_surface.get();
+        if (m_detached_host.isValid()) { target_p = m_detached_host.m_surface.get(); }
         if (target_p) { target_p->selectTerminalTab(true); }
     }
-    m_terminal.applyInputActions(terminal_actions);
+    m_terminal_pipeline.applyInputActions(terminal_actions);
 
     want_toggle_detach |= actions.m_toggle_detach;
 }
@@ -221,11 +221,11 @@ void AppSession::handleUiActions(const UiActions & actions, bool & want_toggle_d
 void AppSession::runProgressDemo(int steps, int delay_ms)
 {
     con::Console & console = m_console_host.getConsole();
-    m_interrupted.store(false, std::memory_order_release);
+    m_progress_interrupted.store(false, std::memory_order_release);
     (void)console.setInputPrompt("busy> ");
     bool cancelled = false;
     for (int i = 0; i <= steps; ++i) {
-        if (m_interrupted.load(std::memory_order_acquire) or not m_running.load(std::memory_order_acquire)) {
+        if (m_progress_interrupted.load(std::memory_order_acquire) or not m_running.load(std::memory_order_acquire)) {
             cancelled = true;
             break;
         }
@@ -242,19 +242,19 @@ void AppSession::runProgressDemo(int steps, int delay_ms)
 
 WindowHost * AppSession::hostForWindow(win::WindowId id) noexcept
 {
-    if (id == m_main.m_window.getId()) { return &m_main; }
-    if (m_detached.isValid() and id == m_detached.m_window.getId()) { return &m_detached; }
+    if (id == m_main_host.m_window.getId()) { return &m_main_host; }
+    if (m_detached_host.isValid() and id == m_detached_host.m_window.getId()) { return &m_detached_host; }
     return nullptr;
 }
 
 void AppSession::toggleDetachedConsole()
 {
-    if (m_detached.isValid()) {
-        m_detached.destroy();
+    if (m_detached_host.isValid()) {
+        m_detached_host.destroy();
         m_show_overlay_console = true;
         return;
     }
-    m_detached = WindowHost::create(
+    m_detached_host = WindowHost::create(
         m_display,
         win::WindowOptions {}.setTitle("lcf::console_app (Detached)").setLogicalSize({760u, 480u}));
 }
@@ -268,7 +268,7 @@ void AppSession::processWindowEvents()
         WindowHost * host_p = this->hostForWindow(event.getWindowId());
         if (not host_p) { continue; }
         host_p->feedEvent(event);
-        const bool is_main = (host_p == &m_main);
+        const bool is_main = (host_p == &m_main_host);
         std::visit([&](const auto & payload) {
             using T = std::decay_t<decltype(payload)>;
             if constexpr (std::is_same_v<T, win::CloseRequestedEvent>) {
@@ -280,11 +280,11 @@ void AppSession::processWindowEvents()
                 if (not is_main) { return; }
                 if (payload.getKey() == win::KeyCode::eF11) {
                     win::WindowMode mode = win::WindowMode::eFullscreen;
-                    if (m_main.m_window.getStateSnapshot().isFullscreen()) { mode = win::WindowMode::eWindowed; }
-                    m_main.m_window.setMode(mode);
+                    if (m_main_host.m_window.getStateSnapshot().isFullscreen()) { mode = win::WindowMode::eWindowed; }
+                    m_main_host.m_window.setMode(mode);
                 } else if (payload.getKey() == win::KeyCode::eGrave) {
                     if (win::utils::has_flags(payload.getModifiers(), win::KeyModifierFlags::eControl)
-                        or not m_main.m_surface->wantsTextInput()) {
+                        or not m_main_host.m_surface->wantsTextInput()) {
                         m_show_overlay_console = not m_show_overlay_console;
                     }
                 }
@@ -292,7 +292,7 @@ void AppSession::processWindowEvents()
         }, event.getPayload());
     }
     if (want_close_detached) {
-        m_detached.destroy();
+        m_detached_host.destroy();
         m_show_overlay_console = true;
     }
 }

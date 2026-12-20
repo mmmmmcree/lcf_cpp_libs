@@ -51,8 +51,8 @@ std::expected<void, std::error_code> PtyProcess::init(PtyProcessOptions options,
 
     m_options = std::move(options);
     m_callbacks = std::move(callbacks);
-    m_size = m_options.m_initial_size;
-    m_pty_size = {0u, 0u};
+    m_target_size = m_options.m_initial_size;
+    m_active_pty_size = {0u, 0u};
     m_last_exit.reset();
     m_label.clear();
     m_started_once = false;
@@ -61,7 +61,7 @@ std::expected<void, std::error_code> PtyProcess::init(PtyProcessOptions options,
     m_pending_resize.reset();
 
     pty::PseudoTerminalOptions pty_options;
-    pty_options.setInitialSize(m_size);
+    pty_options.setInitialSize(m_target_size);
     auto expected_pty = pty::make_pseudo_terminal(pty_options);
     if (not expected_pty) { return std::unexpected(expected_pty.error()); }
     m_pty = std::move(*expected_pty);
@@ -82,7 +82,7 @@ void PtyProcess::shutdown()
     m_io_thread.join();
     m_pty = {};
     m_callbacks = {};
-    m_options.m_ui_wake.reset();
+    m_options.m_wake_target.reset();
 }
 
 bool PtyProcess::spawn(pty::SpawnOptions options, std::string label, std::uint64_t spawn_tag)
@@ -148,7 +148,7 @@ PtyStatusSnapshot PtyProcess::getStatus() const
         .m_running = running,
         .m_started_once = m_started_once,
         .m_label = m_label,
-        .m_size = m_size,
+        .m_size = m_target_size,
         .m_elapsed_seconds = elapsed,
         .m_last_exit = m_last_exit,
     };
@@ -224,9 +224,9 @@ void PtyProcess::executeSpawn(SpawnRequest request)
     pty::TerminalSize spawn_size {};
     {
         std::scoped_lock lock {m_mutex};
-        if (const auto queued_resize = std::exchange(m_pending_resize, std::nullopt)) { m_size = *queued_resize; }
-        spawn_size = m_size;
-        m_pty_size = {0u, 0u};
+        if (const auto queued_resize = std::exchange(m_pending_resize, std::nullopt)) { m_target_size = *queued_resize; }
+        spawn_size = m_target_size;
+        m_active_pty_size = {0u, 0u};
         m_last_exit.reset();
         m_started_once = true;
     }
@@ -239,7 +239,7 @@ void PtyProcess::executeSpawn(SpawnRequest request)
         if (ec != pty::errc::already_running) { m_running.store(false, std::memory_order_release); }
         if (m_callbacks.m_on_spawn_failed) { m_callbacks.m_on_spawn_failed(request.m_label, ec); }
         m_idle_cv.notify_all();
-        this->notifyUi();
+        this->notifyWakeTarget();
         return;
     }
 
@@ -247,7 +247,7 @@ void PtyProcess::executeSpawn(SpawnRequest request)
     {
         std::scoped_lock lock {m_mutex};
         m_label = request.m_label;
-        m_pty_size = spawn_size;
+        m_active_pty_size = spawn_size;
         m_started_at = std::chrono::steady_clock::now();
         m_running.store(true, std::memory_order_release);
         queued_resize = std::exchange(m_pending_resize, std::nullopt);
@@ -258,7 +258,7 @@ void PtyProcess::executeSpawn(SpawnRequest request)
         this->executeResize(*queued_resize);
         return;
     }
-    this->notifyUi();
+    this->notifyWakeTarget();
 }
 
 void PtyProcess::executeStop()
@@ -269,12 +269,12 @@ void PtyProcess::executeStop()
     {
         std::scoped_lock lock {m_mutex};
         label = m_label;
-        m_pty_size = {0u, 0u};
+        m_active_pty_size = {0u, 0u};
         m_running.store(false, std::memory_order_release);
     }
     if (m_callbacks.m_on_stopped) { m_callbacks.m_on_stopped(label); }
     m_idle_cv.notify_all();
-    this->notifyUi();
+    this->notifyWakeTarget();
 }
 
 void PtyProcess::executeResize(pty::TerminalSize size)
@@ -285,32 +285,32 @@ void PtyProcess::executeResize(pty::TerminalSize size)
     if (not m_running.load(std::memory_order_acquire)) {
         {
             std::scoped_lock lock {m_mutex};
-            if (m_size == size) { return; }
-            m_size = size;
+            if (m_target_size == size) { return; }
+            m_target_size = size;
         }
         if (m_callbacks.m_on_resize_settled) { m_callbacks.m_on_resize_settled(size, false); }
-        this->notifyUi();
+        this->notifyWakeTarget();
         return;
     }
 
     {
         std::scoped_lock lock {m_mutex};
-        if (m_pty_size == size and m_size == size) { return; }
+        if (m_active_pty_size == size and m_target_size == size) { return; }
     }
     if (m_pty.resize(size)) { return; }
 
-    if (m_options.m_resize_settle.count() > 0) {
-        const auto settle_deadline = pty::PseudoTerminal::clock_t::now() + m_options.m_resize_settle;
+    if (m_options.m_resize_settle_delay.count() > 0) {
+        const auto settle_deadline = pty::PseudoTerminal::clock_t::now() + m_options.m_resize_settle_delay;
         if (m_pty.canWait()) { (void)m_pty.waitUntil(settle_deadline); }
         m_pty.drainReadyIo();
     }
     if (m_callbacks.m_on_resize_settled) { m_callbacks.m_on_resize_settled(size, true); }
     {
         std::scoped_lock lock {m_mutex};
-        m_size = size;
-        if (m_running.load(std::memory_order_acquire)) { m_pty_size = size; }
+        m_target_size = size;
+        if (m_running.load(std::memory_order_acquire)) { m_active_pty_size = size; }
     }
-    this->notifyUi();
+    this->notifyWakeTarget();
 }
 
 void PtyProcess::flushOutputBatchEnd()
@@ -333,12 +333,12 @@ void PtyProcess::onPtyExit(pty::ExitStatus status)
         elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_started_at).count();
         label = m_label;
         m_last_exit = status;
-        m_pty_size = {0u, 0u};
+        m_active_pty_size = {0u, 0u};
         m_running.store(false, std::memory_order_release);
     }
     if (m_callbacks.m_on_exit) { m_callbacks.m_on_exit(label, status, elapsed); }
     m_idle_cv.notify_all();
-    this->notifyUi();
+    this->notifyWakeTarget();
 }
 
 void PtyProcess::postRequest(PendingRequest request)
@@ -350,9 +350,9 @@ void PtyProcess::postRequest(PendingRequest request)
     m_pty.wake();
 }
 
-void PtyProcess::notifyUi() const noexcept
+void PtyProcess::notifyWakeTarget() const noexcept
 {
-    if (m_options.m_ui_wake) { m_options.m_ui_wake.wake(); }
+    if (m_options.m_wake_target) { m_options.m_wake_target.wake(); }
 }
 
 } // namespace lcf::console_app

@@ -14,14 +14,14 @@ namespace vt = lcf::vterm;
 
 bool TerminalPipeline::init(
     WorkspaceState & workspace,
-    vt::utils::AnyWakeableRef screen_wake,
-    pty::utils::AnyWakeableRef pty_wake)
+    vt::utils::AnyWakeableRef screen_wake_target,
+    pty::utils::AnyWakeableRef pty_wake_target)
 {
     m_workspace_p = &workspace;
     constexpr vt::TerminalSize k_initial_size {100u, 32u};
     constexpr vt::TerminalSize k_max_size {320u, 160u};
 
-    const auto vt_result = m_emulator.init(k_initial_size, k_max_size, screen_wake);
+    const auto vt_result = m_emulator.init(k_initial_size, k_max_size, screen_wake_target);
     if (not vt_result) {
         log::error("make_virtual_terminal failed: {}", vt_result.error().message());
         return false;
@@ -31,9 +31,9 @@ bool TerminalPipeline::init(
     PtyProcessOptions pty_options {
         .m_initial_size = {k_initial_size.getCols(), k_initial_size.getRows()},
         // Let ConPTY's immediate repaint chunk (~0.3ms) land before flipping vterm size, so UI jumps cleanly in 1 frame.
-        .m_resize_settle = std::chrono::milliseconds(8),
+        .m_resize_settle_delay = std::chrono::milliseconds(8),
         .m_restart_if_running = true,
-        .m_ui_wake = pty_wake,
+        .m_wake_target = pty_wake_target,
     };
     PtyCallbacks callbacks {
         .m_on_pre_spawn = [this](pty::TerminalSize spawn_size) {

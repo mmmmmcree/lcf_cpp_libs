@@ -24,20 +24,20 @@ bool is_csi_final(char ch) noexcept
 void VtStreamAdapter::reset() noexcept
 {
     m_mode = Mode::eGround;
-    m_out.clear();
+    m_output_buffer.clear();
     m_csi_raw.clear();
     m_csi_params.fill(0u);
     m_csi_param_count = 0u;
     m_csi_has_digit = false;
-    m_csi_private = false;
+    m_csi_is_private = false;
     m_seen_visible_output = false;
     m_last_row = 1u;
 }
 
 void VtStreamAdapter::feed(std::string_view raw_bytes)
 {
-    m_out.clear();
-    m_out.reserve(raw_bytes.size());
+    m_output_buffer.clear();
+    m_output_buffer.reserve(raw_bytes.size());
     for (const char ch : raw_bytes) {
         switch (m_mode) {
             case Mode::eGround: { this->handleGroundChar(ch); } break;
@@ -53,31 +53,31 @@ void VtStreamAdapter::feed(std::string_view raw_bytes)
             } break;
         }
     }
-    this->flushOut();
+    this->flushOutputBuffer();
 }
 
-void VtStreamAdapter::flushOut()
+void VtStreamAdapter::flushOutputBuffer()
 {
-    if (m_out.empty() or not m_emit) { m_out.clear(); return; }
-    m_emit(m_out);
-    m_out.clear();
+    if (m_output_buffer.empty() or not m_emit_callback) { m_output_buffer.clear(); return; }
+    m_emit_callback(m_output_buffer);
+    m_output_buffer.clear();
 }
 
 void VtStreamAdapter::handleGroundChar(char ch)
 {
     if (ch == '\x1B') { m_mode = Mode::eEscape; return; }
     if (ch == '\n') {
-        m_out.push_back('\n');
+        m_output_buffer.push_back('\n');
         ++m_last_row;
         return;
     }
     if (ch == '\r' or ch == '\t') {
-        m_out.push_back(ch);
+        m_output_buffer.push_back(ch);
         return;
     }
     if (static_cast<unsigned char>(ch) < 0x20u) { return; }
     if (ch != ' ') { m_seen_visible_output = true; }
-    m_out.push_back(ch);
+    m_output_buffer.push_back(ch);
 }
 
 void VtStreamAdapter::handleEscapeChar(char ch)
@@ -88,7 +88,7 @@ void VtStreamAdapter::handleEscapeChar(char ch)
         m_csi_params.fill(0u);
         m_csi_param_count = 0u;
         m_csi_has_digit = false;
-        m_csi_private = false;
+        m_csi_is_private = false;
         return;
     }
     if (ch == ']') {
@@ -116,7 +116,7 @@ void VtStreamAdapter::handleCsiChar(char ch)
         return;
     }
     if (ch == '?' or ch == '>' or ch == '<' or ch == '=') {
-        m_csi_private = true;
+        m_csi_is_private = true;
         return;
     }
     if (not is_csi_final(ch)) { return; }
@@ -128,33 +128,33 @@ void VtStreamAdapter::handleCsiChar(char ch)
 
 void VtStreamAdapter::finishCsi(char final_byte)
 {
-    if (m_csi_private) { return; }
+    if (m_csi_is_private) { return; }
 
     switch (final_byte) {
         case 'm':
-        case 'K': { m_out.append(m_csi_raw); } break;
+        case 'K': { m_output_buffer.append(m_csi_raw); } break;
         case 'J': { this->handleEraseDisplay(); } break;
         case 'H':
         case 'f': { this->handleCursorPosition(); } break;
         case 'B':
         case 'E': {
             if (m_seen_visible_output) {
-                m_out.push_back('\n');
+                m_output_buffer.push_back('\n');
                 m_last_row = static_cast<std::uint16_t>(m_last_row + std::max<std::uint16_t>(1u, m_csi_params[0]));
             }
         } break;
         case 'G': {
-            if (m_csi_params[0] <= 1u) { m_out.push_back('\r'); }
+            if (m_csi_params[0] <= 1u) { m_output_buffer.push_back('\r'); }
         } break;
         case 'C': {
             const std::size_t spaces = std::min<std::size_t>(std::max<std::uint16_t>(1u, m_csi_params[0]), k_max_space_fill);
-            if (m_seen_visible_output) { m_out.append(spaces, ' '); }
+            if (m_seen_visible_output) { m_output_buffer.append(spaces, ' '); }
         } break;
         case 'n': {
-            if (m_csi_params[0] == 6u and m_reply) { m_reply(k_dsr_cursor_reply); }
+            if (m_csi_params[0] == 6u and m_reply_callback) { m_reply_callback(k_dsr_cursor_reply); }
         } break;
         case 'c': {
-            if (m_csi_params[0] == 0u and m_reply) { m_reply(k_da1_reply); }
+            if (m_csi_params[0] == 0u and m_reply_callback) { m_reply_callback(k_da1_reply); }
         } break;
         default: break;
     }
@@ -168,8 +168,8 @@ void VtStreamAdapter::handleCursorPosition()
         m_last_row = row;
         return;
     }
-    if (row > m_last_row) { m_out.push_back('\n'); }
-    else if (row == m_last_row and col == 1u) { m_out.push_back('\r'); }
+    if (row > m_last_row) { m_output_buffer.push_back('\n'); }
+    else if (row == m_last_row and col == 1u) { m_output_buffer.push_back('\r'); }
     m_last_row = row;
 }
 
@@ -177,7 +177,7 @@ void VtStreamAdapter::handleEraseDisplay()
 {
     // Ignore ConPTY's initial clear-screen noise before visible output so existing console logs stay intact.
     if (not m_seen_visible_output) { return; }
-    if (m_csi_params[0] == 2u or m_csi_params[0] == 3u) { m_out.append(m_csi_raw); }
+    if (m_csi_params[0] == 2u or m_csi_params[0] == 3u) { m_output_buffer.append(m_csi_raw); }
 }
 
 } // namespace lcf::console_app

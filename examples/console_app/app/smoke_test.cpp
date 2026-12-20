@@ -49,8 +49,8 @@ int run_smoke_test(AppSession & session)
 
     const bool cmd_ok = session.m_input_router.executeLine("/log info Smoke check via lcf::cli");
     const bool pty_cmd_ok = session.m_input_router.executeLine("!echo CONSOLE_APP_PTY_SMOKE_OK");
-    const bool pty_finished = session.m_console_pty.waitForIdle(std::chrono::seconds(5));
-    const auto pty_exit = session.m_console_pty.getLastExitStatus();
+    const bool pty_finished = session.m_console_pty_pipeline.waitForIdle(std::chrono::seconds(5));
+    const auto pty_exit = session.m_console_pty_pipeline.getLastExitStatus();
 
     session.m_console_host.drainReadyIo();
     con::ReadBuffer lines;
@@ -58,12 +58,12 @@ int run_smoke_test(AppSession & session)
     (void)console.readLines(lines);
     const bool pty_output_ok = read_buffer_contains(lines, "CONSOLE_APP_PTY_SMOKE_OK");
 
-    session.m_terminal.startShellCommand("echo CONSOLE_APP_VTERM_SMOKE_OK", "smoke");
-    const bool vterm_finished = session.m_terminal.waitForIdle(std::chrono::seconds(5));
-    const TerminalStatus vterm_status = session.m_terminal.getViewStatus();
+    session.m_terminal_pipeline.startShellCommand("echo CONSOLE_APP_VTERM_SMOKE_OK", "smoke");
+    const bool vterm_finished = session.m_terminal_pipeline.waitForIdle(std::chrono::seconds(5));
+    const TerminalStatus vterm_status = session.m_terminal_pipeline.getViewStatus();
     vt::ScreenBuffer vterm_screen;
-    (void)vterm_screen.reserve(session.m_terminal.getEmulator().getScreenBufferCapacity());
-    (void)session.m_terminal.getEmulator().readScreen(vterm_screen);
+    (void)vterm_screen.reserve(session.m_terminal_pipeline.getEmulator().getScreenBufferCapacity());
+    (void)session.m_terminal_pipeline.getEmulator().readScreen(vterm_screen);
     std::pmr::string vterm_text;
     if (vterm_screen.getRows() > 0u and vterm_screen.getCols() > 0u) {
         (void)vterm_screen.extractText(

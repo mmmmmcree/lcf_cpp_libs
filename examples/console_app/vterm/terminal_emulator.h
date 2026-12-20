@@ -25,7 +25,7 @@ public:
     std::expected<void, std::error_code> init(
         lcf::vterm::TerminalSize initial_size,
         lcf::vterm::TerminalSize max_size,
-        lcf::vterm::utils::AnyWakeableRef screen_wake);
+        lcf::vterm::utils::AnyWakeableRef screen_wake_target);
     void shutdown() noexcept;
 
     void resetForSize(lcf::vterm::TerminalSize size);

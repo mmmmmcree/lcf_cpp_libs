@@ -22,11 +22,11 @@ void drain_replies(vt::VirtualTerminal & vterm, const std::function<void(std::st
 } // namespace
 
 std::expected<void, std::error_code> TerminalEmulator::init(
-    vt::TerminalSize initial_size, vt::TerminalSize max_size, vt::utils::AnyWakeableRef screen_wake)
+    vt::TerminalSize initial_size, vt::TerminalSize max_size, vt::utils::AnyWakeableRef screen_wake_target)
 {
     vt::VirtualTerminalOptions options;
     options.setSize(initial_size).setMaxSize(max_size);
-    if (screen_wake) { options.setWakeTarget(vt::WakeTargetKind::eScreen, screen_wake); }
+    if (screen_wake_target) { options.setWakeTarget(vt::WakeTargetKind::eScreen, screen_wake_target); }
     auto expected_vterm = vt::make_virtual_terminal(options);
     if (not expected_vterm) { return std::unexpected(expected_vterm.error()); }
     m_vterm = std::move(*expected_vterm);
