@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>console_app Wait &amp; Wake 协作机制交互图解</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --bg-grid: rgba(148, 163, 184, 0.055);
+    --surface: #111827;
+    --surface-2: #162033;
+    --surface-3: #0e1524;
+    --border: #243248;
+    --border-bright: #3b5170;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --dim: #64748b;
+    --cyan: #22d3ee;
+    --cyan-soft: rgba(34, 211, 238, 0.14);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --emerald: #34d399;
+    --emerald-soft: rgba(52, 211, 153, 0.14);
+    --violet: #a78bfa;
+    --violet-soft: rgba(167, 139, 250, 0.14);
+    --rose: #fb7185;
+    --rose-soft: rgba(251, 113, 133, 0.14);
+    --mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, ui-monospace, monospace;
+    --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --radius: 12px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+    background-size: 32px 32px;
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.55;
+    padding-bottom: 64px;
+  }
+
+  .container { max-width: 1460px; margin: 0 auto; padding: 28px 24px 0; }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 18px;
+    margin-bottom: 20px;
+  }
+  .title-group h1 {
+    margin: 0 0 8px;
+    font-size: 1.75rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #f8fafc;
+  }
+  .title-group h1 span { color: var(--cyan); font-family: var(--mono); font-weight: 600; }
+  .subtitle { margin: 0; color: var(--muted); font-size: 0.96rem; max-width: 820px; }
+
+  .protocol-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: 999px;
+    padding: 9px 16px;
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    color: #f1f5f9;
+    white-space: nowrap;
+  }
+  .protocol-pill .step { padding: 2px 8px; border-radius: 6px; font-weight: 600; }
+  .step-drain { background: var(--emerald-soft); color: var(--emerald); }
+  .step-check { background: var(--amber-soft); color: var(--amber); }
+  .step-block { background: var(--cyan-soft); color: var(--cyan); }
+  .arrow-sep { color: var(--dim); }
+
+  .notice {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 14px;
+    align-items: start;
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.10), rgba(17, 24, 39, 0.85));
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-left: 4px solid var(--amber);
+    border-radius: var(--radius);
+    padding: 14px 18px;
+    margin-bottom: 24px;
+    font-size: 0.9rem;
+  }
+  .notice-badge {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--amber);
+    background: var(--amber-soft);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    border-radius: 6px;
+    padding: 3px 8px;
+    margin-top: 2px;
+  }
+  .notice code, p code, td code, li code {
+    font-family: var(--mono);
+    font-size: 0.83em;
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #e2e8f0;
+  }
+
+  .section-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 34px 0 14px;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #f8fafc;
+  }
+  .section-num {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--cyan);
+    background: var(--cyan-soft);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    border-radius: 6px;
+    padding: 2px 7px;
+  }
+
+  /* Interactive topology + inspector */
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding: 12px 16px;
+  }
+  .scenario-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab-btn {
+    background: var(--surface-3);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-family: var(--sans);
+    font-size: 0.84rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .tab-btn:hover { border-color: var(--border-bright); color: var(--text); }
+  .tab-btn.active {
+    background: var(--cyan-soft);
+    border-color: var(--cyan);
+    color: #f8fafc;
+    font-weight: 600;
+  }
+  .playback-controls { display: flex; align-items: center; gap: 6px; }
+  .ctrl-btn {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 11px;
+    border-radius: 7px;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .ctrl-btn:hover { border-color: var(--cyan); background: #1b2840; }
+  .ctrl-btn.primary { background: var(--cyan-soft); border-color: var(--cyan); color: var(--cyan); font-weight: 700; }
+
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) minmax(320px, 0.9fr);
+    border: 1px solid var(--border);
+    border-radius: 0 0 var(--radius) var(--radius);
+    overflow: hidden;
+    background: var(--surface);
+  }
+  @media (max-width: 1120px) {
+    .workspace { grid-template-columns: 1fr; }
+    .inspector { border-left: none !important; border-top: 1px solid var(--border); }
+  }
+
+  .diagram-pane {
+    position: relative;
+    background: var(--surface-3);
+    padding: 10px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  svg#topology {
+    width: 100%;
+    height: auto;
+    display: block;
+    user-select: none;
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .legend-item { display: inline-flex; align-items: center; gap: 7px; }
+  .legend-swatch { width: 22px; height: 3px; border-radius: 2px; display: inline-block; }
+
+  /* SVG styling */
+  .node-group { cursor: pointer; transition: opacity 0.2s ease; }
+  .node-box { transition: stroke 0.2s ease, stroke-width 0.2s ease, fill 0.2s ease, filter 0.2s ease; }
+  .node-group:hover .node-box { stroke: #67e8f9; stroke-width: 2; }
+  .node-group.selected .node-box { stroke: var(--cyan); stroke-width: 2.5; fill: #16263d; }
+  .node-group.active-src .node-box { stroke: #f8fafc; stroke-width: 2.4; }
+  .node-group.active-dst .node-box { stroke: var(--cyan); stroke-width: 2.6; fill: #12293d; }
+  .node-group.dimmed { opacity: 0.34; }
+
+  .edge-path {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: opacity 0.2s ease, stroke-width 0.2s ease;
+    cursor: pointer;
+  }
+  .edge-label {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    paint-order: stroke;
+    stroke: #0e1524;
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    transition: opacity 0.2s ease;
+    pointer-events: none;
+  }
+  .edge-group.dimmed { opacity: 0.16; }
+  .edge-group.highlight .edge-path { stroke-width: 3.1; }
+  .edge-group.scenario-active .edge-path { stroke-width: 3.4; }
+
+  /* Inspector & stepper */
+  .inspector {
+    border-left: 1px solid var(--border);
+    background: var(--surface);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .inspector-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+  }
+  .inspector-tag {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: 5px;
+    background: var(--cyan-soft);
+    color: var(--cyan);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+  }
+  .inspector-title { margin: 0; font-size: 1.02rem; font-weight: 700; color: #f8fafc; }
+  .inspector-body { font-size: 0.87rem; color: #cbd5e1; display: flex; flex-direction: column; gap: 10px; }
+  .kv-block {
+    background: var(--surface-3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .kv-label {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--dim);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 4px;
+  }
+  .kv-value { font-size: 0.84rem; color: var(--text); }
+  .code-block {
+    margin: 0;
+    padding: 11px 12px;
+    background: #070b12;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 0.76rem;
+    line-height: 1.5;
+    color: #e2e8f0;
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .step-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border-bright);
+    border-radius: 10px;
+    padding: 12px 13px;
+  }
+  .step-meta {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--cyan);
+    margin-bottom: 6px;
+  }
+  .step-desc { font-size: 0.86rem; color: #e2e8f0; margin: 0; }
+  .step-dots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .step-dot {
+    width: 24px;
+    height: 22px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--surface-3);
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .step-dot.current { background: var(--cyan); border-color: var(--cyan); color: #0b1019; font-weight: 700; }
+  .step-dot.done { border-color: rgba(34, 211, 238, 0.5); color: var(--cyan); }
+
+  /* Cards grid */
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 1040px) { .grid-3 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card h3 { margin: 0; font-size: 1rem; color: #f8fafc; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-sub { font-family: var(--mono); font-size: 0.74rem; color: var(--dim); }
+  .card p { margin: 0; font-size: 0.87rem; color: #cbd5e1; }
+  .card ul { margin: 0; padding-left: 18px; font-size: 0.85rem; color: #cbd5e1; display: flex; flex-direction: column; gap: 5px; }
+
+  /* Tables */
+  .table-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow-x: auto;
+    margin-bottom: 18px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td {
+    text-align: left;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-2);
+    color: #f8fafc;
+    font-weight: 600;
+    font-size: 0.8rem;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(34, 211, 238, 0.03); }
+  .tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    padding: 1px 6px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+  .tag-cyan { background: var(--cyan-soft); color: var(--cyan); border: 1px solid rgba(34, 211, 238, 0.35); }
+  .tag-amber { background: var(--amber-soft); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.35); }
+  .tag-emerald { background: var(--emerald-soft); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.35); }
+  .tag-violet { background: var(--violet-soft); color: var(--violet); border: 1px solid rgba(167, 139, 250, 0.35); }
+
+  .checklist {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  @media (max-width: 900px) { .checklist { grid-template-columns: 1fr; } }
+  .check-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 15px;
+    font-size: 0.86rem;
+    color: #cbd5e1;
+  }
+  .check-item strong { color: #f8fafc; display: block; margin-bottom: 4px; }
+
+  .cite { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
+  .pulse-hint { font-size: 0.76rem; color: var(--dim); margin-left: auto; }
+  footer { margin-top: 32px; color: var(--dim); font-size: 0.8rem; text-align: center; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div class="title-group">
+      <h1><span>console_app</span> 中的 wait / wake 协作全景</h1>
+      <p class="subtitle">
+        覆盖全部 5 个线程、2 个唤醒枢纽（<code>m_display</code> / <code>m_cli_wake_signal</code>）与跨库零依赖
+        <code>wakeable_c&lt;T&gt;</code> / <code>AnyWakeableRef</code> 协议。点击图上任意线程节点或通道查看源码与 OS 原语，或切换上方场景单步播放信号流。
+      </p>
+    </div>
+    <div class="protocol-pill" title="lcf 统一外部事件循环协议">
+      <span class="step step-drain">1. drain</span>
+      <span class="arrow-sep">&rarr;</span>
+      <span class="step step-check">2. canWait()</span>
+      <span class="arrow-sep">&rarr;</span>
+      <span class="step step-block">3. wait() / waitUntil()</span>
+    </div>
+  </header>
+
+  <div class="notice">
+    <span class="notice-badge">现实架构提示</span>
+    <div>
+      <code>AppSession::run()</code>（<code>app/app_session.cpp:140-165</code>）当前为了持续驱动 Dear ImGui，主循环采用
+      <code>m_display.dispatchOsEvents()</code> + DX11 <code>Present(1, 0)</code> <strong>VSync 节奏轮询</strong>，而不是在空闲时主动调用
+      <code>m_display.wait()</code>。但全部 5 个后台生产者（<code>Console::eOutput</code>、<code>ConsolePtyPipeline</code>、<code>TerminalEmulator::eScreen</code>、<code>TerminalPipeline</code>、<code>InputRouter</code>）
+      均已完整接入 <code>m_display.wake()</code>，因此在 Win32 模态拖拽循环 / <code>wait()</code> 空闲阻塞下会立刻唤醒，日后切回事件驱动渲染也无需改动任何业务层代码。
+      其余 4 条后台线程（Console I/O、CLI、PTY A、PTY B）均已彻底实现零忙等阻塞等待。
+    </div>
+  </div>
+
+  <div class="section-title"><span class="section-num">01</span> 交互式五线程 wait / wake 拓扑与场景步进</div>
+
+  <div class="controls-bar">
+    <div class="scenario-tabs" id="scenarioTabs">
+      <button class="tab-btn active" data-scenario="explore">自由探索模式</button>
+      <button class="tab-btn" data-scenario="log">场景 1：输入 /log info hi</button>
+      <button class="tab-btn" data-scenario="bang">场景 2：执行 !git status (1D)</button>
+      <button class="tab-btn" data-scenario="resize">场景 3：2D 终端缩放 (8ms settle)</button>
+      <button class="tab-btn" data-scenario="shutdown">场景 4：优雅关闭链路</button>
+    </div>
+    <div class="playback-controls" id="playbackControls">
+      <button class="ctrl-btn" id="btnPrev" title="上一步">&lt; Prev</button>
+      <button class="ctrl-btn primary" id="btnPlay" title="自动播放/暂停">&#9654; Play</button>
+      <button class="ctrl-btn" id="btnNext" title="下一步">Next &gt;</button>
+      <button class="ctrl-btn" id="btnReset" title="重置高亮">Reset</button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <div class="diagram-pane">
+      <svg id="topology" viewBox="0 0 1000 570" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="console_app 五线程 wait 与 wake 拓扑图">
+        <defs>
+          <marker id="arr-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee"/>
+          </marker>
+          <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+          </marker>
+          <marker id="arr-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="arr-violet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+          </marker>
+          <filter id="glow-cyan" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="3.5" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+
+        <!-- Layer swimlane hints -->
+        <rect x="14" y="16" width="972" height="128" rx="12" fill="rgba(34,211,238,0.035)" stroke="#1e2d44" stroke-dasharray="5 5"/>
+        <text x="28" y="34" fill="#64748b" font-family="Consolas, monospace" font-size="11">UI / DISPLAY LAYER (MAIN THREAD)</text>
+
+        <rect x="14" y="164" width="972" height="148" rx="12" fill="rgba(52,211,153,0.025)" stroke="#1e2d44" stroke-dasharray="5 5"/>
+        <text x="28" y="182" fill="#64748b" font-family="Consolas, monospace" font-size="11">CONSOLE I/O &amp; COMMAND ROUTING</text>
+
+        <rect x="14" y="332" width="972" height="156" rx="12" fill="rgba(245,158,11,0.025)" stroke="#1e2d44" stroke-dasharray="5 5"/>
+        <text x="28" y="350" fill="#64748b" font-family="Consolas, monospace" font-size="11">SHARED ASYNC PTY TRANSPORT (PtyProcess I/O THREADS)</text>
+
+        <rect x="14" y="502" width="972" height="54" rx="10" fill="rgba(167,139,250,0.03)" stroke="#1e2d44" stroke-dasharray="4 4"/>
+        <text x="28" y="520" fill="#64748b" font-family="Consolas, monospace" font-size="11">EXTERNAL OS PRODUCERS &amp; --smoke SYNC</text>
+
+        <!-- EDGES -->
+        <g id="edges-layer">
+          <!-- UI -> CLI via m_cli_wake_signal (eInput) -->
+          <g class="edge-group" data-edge="ui_to_input_hub" data-from="ui" data-to="hub_input">
+            <path id="path-ui_to_input_hub" class="edge-path" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"
+              d="M 555 128 C 605 148, 635 162, 650 184"/>
+            <text class="edge-label" x="615" y="152" fill="#67e8f9">eSubmit -&gt; eInput.wake()</text>
+          </g>
+
+          <!-- hub_input -> cli -->
+          <g class="edge-group" data-edge="input_hub_to_cli" data-from="hub_input" data-to="cli">
+            <path id="path-input_hub_to_cli" class="edge-path" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"
+              d="M 730 225 L 756 225"/>
+            <text class="edge-label" x="745" y="213" text-anchor="middle" fill="#67e8f9">notify</text>
+          </g>
+
+          <!-- hub_display -> ui -->
+          <g class="edge-group" data-edge="display_hub_to_ui" data-from="hub_display" data-to="ui">
+            <path id="path-display_hub_to_ui" class="edge-path" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#arr-cyan)"
+              d="M 272 88 L 316 88"/>
+            <text class="edge-label" x="294" y="76" text-anchor="middle" fill="#67e8f9">wake</text>
+          </g>
+
+          <!-- console_io -> hub_display (eOutput) -->
+          <g class="edge-group" data-edge="console_to_display" data-from="console_io" data-to="hub_display">
+            <path id="path-console_to_display" class="edge-path" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"
+              d="M 155 196 L 155 130"/>
+            <text class="edge-label" x="148" y="160" text-anchor="end" fill="#67e8f9">eOutput.wake()</text>
+          </g>
+
+          <!-- cli -> console_io (via redirected stdout / log) -->
+          <g class="edge-group" data-edge="cli_to_console_pipe" data-from="cli" data-to="console_io">
+            <path id="path-cli_to_console_pipe" class="edge-path" stroke="#34d399" stroke-width="2" marker-end="url(#arr-emerald)"
+              d="M 760 264 C 600 286, 430 286, 294 260"/>
+            <text class="edge-label" x="525" y="294" text-anchor="middle" fill="#6ee7b7">log::info / std::cout -&gt; stdout 管道唤醒 Console I/O</text>
+          </g>
+
+          <!-- cli -> pty_a (runShellCommand / attach / stop / requestStop) -->
+          <g class="edge-group" data-edge="cli_to_pty_a" data-from="cli" data-to="pty_a">
+            <path id="path-cli_to_pty_a" class="edge-path" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-amber)"
+              d="M 800 286 C 720 326, 480 318, 370 364"/>
+            <text class="edge-label" x="560" y="330" text-anchor="middle" fill="#fcd34d">spawn/stop -&gt; m_pty.wake()</text>
+          </g>
+
+          <!-- ui -> pty_a (stop / resize / shutdown) -->
+          <g class="edge-group" data-edge="ui_to_pty_a" data-from="ui" data-to="pty_a">
+            <path id="path-ui_to_pty_a" class="edge-path" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arr-amber)"
+              d="M 380 128 C 350 210, 315 290, 295 364"/>
+            <text class="edge-label" x="348" y="246" fill="#fcd34d">resize/stop</text>
+          </g>
+
+          <!-- ui -> pty_b (resize / spawn / stop / requestStop) -->
+          <g class="edge-group" data-edge="ui_to_pty_b" data-from="ui" data-to="pty_b">
+            <path id="path-ui_to_pty_b" class="edge-path" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-amber)"
+              d="M 595 128 C 600 245, 635 305, 665 364"/>
+            <text class="edge-label" x="620" y="246" fill="#fcd34d">m_pty.wake()</text>
+          </g>
+
+          <!-- pty_a -> hub_display (notifyWakeTarget + Console::eOutput) -->
+          <g class="edge-group" data-edge="pty_a_to_display" data-from="pty_a" data-to="hub_display">
+            <path id="path-pty_a_to_display" class="edge-path" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"
+              d="M 110 364 C 42 300, 40 185, 86 128"/>
+            <text class="edge-label" x="26" y="246" font-size="9.5" fill="#67e8f9">notifyWakeTarget /</text>
+            <text class="edge-label" x="26" y="260" font-size="9.5" fill="#67e8f9">eOutput</text>
+          </g>
+
+          <!-- pty_b -> hub_display (vterm::eScreen + notifyWakeTarget) -->
+          <g class="edge-group" data-edge="pty_b_to_display" data-from="pty_b" data-to="hub_display">
+            <path id="path-pty_b_to_display" class="edge-path" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)"
+              d="M 605 364 C 460 315, 295 215, 232 130"/>
+            <text class="edge-label" x="458" y="220" text-anchor="middle" fill="#67e8f9">vterm::eScreen + notifyWakeTarget()</text>
+          </g>
+
+          <!-- cli -> hub_display (/cd on_workspace_changed, /quit m_display.wake) -->
+          <g class="edge-group" data-edge="cli_to_display" data-from="cli" data-to="hub_display">
+            <path id="path-cli_to_display" class="edge-path" stroke="#22d3ee" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arr-cyan)"
+              d="M 865 196 C 850 60, 470 28, 225 46"/>
+            <text class="edge-label" x="545" y="42" text-anchor="middle" fill="#67e8f9">/cd on_workspace_changed &amp; /quit wake()</text>
+          </g>
+
+          <!-- OS stdout/stderr/stdin -> console_io -->
+          <g class="edge-group" data-edge="os_stdio_to_console" data-from="os_ext" data-to="console_io">
+            <path id="path-os_stdio_to_console" class="edge-path" stroke="#34d399" stroke-width="1.8" marker-end="url(#arr-emerald)"
+              d="M 96 508 C 28 450, 26 320, 72 282"/>
+            <text class="edge-label" x="28" y="410" fill="#6ee7b7">stdio</text>
+          </g>
+
+          <!-- OS ConPTY A -> pty_a -->
+          <g class="edge-group" data-edge="os_to_pty_a" data-from="os_ext" data-to="pty_a">
+            <path id="path-os_to_pty_a" class="edge-path" stroke="#34d399" stroke-width="2" marker-end="url(#arr-emerald)"
+              d="M 245 508 L 245 470"/>
+            <text class="edge-label" x="252" y="492" fill="#6ee7b7">ConPTY pipe / exit</text>
+          </g>
+
+          <!-- OS ConPTY B -> pty_b -->
+          <g class="edge-group" data-edge="os_to_pty_b" data-from="os_ext" data-to="pty_b">
+            <path id="path-os_to_pty_b" class="edge-path" stroke="#34d399" stroke-width="2" marker-end="url(#arr-emerald)"
+              d="M 695 508 L 695 470"/>
+            <text class="edge-label" x="702" y="492" fill="#6ee7b7">ConPTY pipe / 8ms</text>
+          </g>
+
+          <!-- pty_a & pty_b -> smoke waitForIdle (m_idle_cv) -->
+          <g class="edge-group" data-edge="pty_a_to_smoke" data-from="pty_a" data-to="smoke_cv">
+            <path id="path-pty_a_to_smoke" class="edge-path" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr-violet)"
+              d="M 390 468 C 430 492, 448 500, 466 512"/>
+            <text class="edge-label" x="412" y="494" fill="#c4b5fd">m_idle_cv</text>
+          </g>
+          <g class="edge-group" data-edge="pty_b_to_smoke" data-from="pty_b" data-to="smoke_cv">
+            <path id="path-pty_b_to_smoke" class="edge-path" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr-violet)"
+              d="M 596 468 C 562 492, 548 500, 534 512"/>
+            <text class="edge-label" x="580" y="494" fill="#c4b5fd">m_idle_cv</text>
+          </g>
+
+          <!-- ui -> console_io (requestStop on shutdown) -->
+          <g class="edge-group" data-edge="ui_to_console_stop" data-from="ui" data-to="console_io">
+            <path id="path-ui_to_console_stop" class="edge-path" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#arr-amber)"
+              d="M 332 128 C 280 155, 255 170, 232 196"/>
+            <text class="edge-label" x="260" y="160" text-anchor="middle" fill="#fcd34d">stop</text>
+          </g>
+        </g>
+
+        <!-- NODES -->
+        <!-- Hub: m_display -->
+        <g class="node-group" data-node="hub_display">
+          <rect class="node-box" x="62" y="48" width="210" height="80" rx="12" fill="#0d2332" stroke="#22d3ee" stroke-width="1.8"/>
+          <text x="167" y="72" text-anchor="middle" fill="#22d3ee" font-family="Consolas, monospace" font-size="11" font-weight="700">WAKE HUB</text>
+          <text x="167" y="92" text-anchor="middle" fill="#f8fafc" font-family="Consolas, monospace" font-size="13.5" font-weight="700">win::Display</text>
+          <text x="167" y="112" text-anchor="middle" fill="#94a3b8" font-family="Consolas, monospace" font-size="10.5">HWND_MESSAGE / eventfd</text>
+        </g>
+
+        <!-- Thread 1: Main / UI -->
+        <g class="node-group" data-node="ui">
+          <rect class="node-box" x="318" y="48" width="330" height="80" rx="12" fill="#131e31" stroke="#3b5170" stroke-width="1.6"/>
+          <text x="336" y="70" fill="#22d3ee" font-family="Consolas, monospace" font-size="11" font-weight="700">THREAD 1 · MAIN / UI</text>
+          <text x="336" y="91" fill="#f8fafc" font-size="14" font-weight="700">AppSession::run() + ImGui</text>
+          <text x="336" y="111" fill="#94a3b8" font-family="Consolas, monospace" font-size="10.5">dispatchOsEvents() + Present(1,0) VSync</text>
+        </g>
+
+        <!-- Thread 2: Console I/O -->
+        <g class="node-group" data-node="console_io">
+          <rect class="node-box" x="62" y="196" width="232" height="86" rx="12" fill="#131e31" stroke="#3b5170" stroke-width="1.6"/>
+          <text x="80" y="218" fill="#34d399" font-family="Consolas, monospace" font-size="11" font-weight="700">THREAD 2 · CONSOLE I/O</text>
+          <text x="80" y="239" fill="#f8fafc" font-size="13.5" font-weight="700">ConsoleHost::m_io_thread</text>
+          <text x="80" y="259" fill="#94a3b8" font-family="Consolas, monospace" font-size="10.5">drainReadyIo() -&gt; wait()</text>
+          <text x="80" y="273" fill="#64748b" font-family="Consolas, monospace" font-size="9.5">stdout/stderr/stdin + wake event</text>
+        </g>
+
+        <!-- Hub: m_cli_wake_signal -->
+        <g class="node-group" data-node="hub_input">
+          <rect class="node-box" x="560" y="190" width="170" height="70" rx="12" fill="#0d2332" stroke="#22d3ee" stroke-width="1.8"/>
+          <text x="645" y="212" text-anchor="middle" fill="#22d3ee" font-family="Consolas, monospace" font-size="10.5" font-weight="700">WAKE HUB</text>
+          <text x="645" y="231" text-anchor="middle" fill="#f8fafc" font-family="Consolas, monospace" font-size="12" font-weight="700">m_cli_wake_signal</text>
+          <text x="645" y="248" text-anchor="middle" fill="#94a3b8" font-family="Consolas, monospace" font-size="10">atomic&lt;bool&gt;::wait</text>
+        </g>
+
+        <!-- Thread 3: CLI -->
+        <g class="node-group" data-node="cli">
+          <rect class="node-box" x="756" y="196" width="218" height="86" rx="12" fill="#131e31" stroke="#3b5170" stroke-width="1.6"/>
+          <text x="772" y="218" fill="#22d3ee" font-family="Consolas, monospace" font-size="11" font-weight="700">THREAD 3 · CLI</text>
+          <text x="772" y="239" fill="#f8fafc" font-size="13.5" font-weight="700">cli_thread (InputRouter)</text>
+          <text x="772" y="259" fill="#94a3b8" font-family="Consolas, monospace" font-size="9.5">tryPop -&gt; m_cli_wake_signal.wait()</text>
+          <text x="772" y="273" fill="#64748b" font-family="Consolas, monospace" font-size="9.5">/cmd, !shell, PTY stdin</text>
+        </g>
+
+        <!-- Thread 4: PTY A (1D) -->
+        <g class="node-group" data-node="pty_a">
+          <rect class="node-box" x="98" y="364" width="320" height="104" rx="12" fill="#131e31" stroke="#3b5170" stroke-width="1.6"/>
+          <text x="116" y="387" fill="#f59e0b" font-family="Consolas, monospace" font-size="11" font-weight="700">THREAD 4 · PIPELINE A (1D PTY)</text>
+          <text x="116" y="408" fill="#f8fafc" font-size="13.5" font-weight="700">ConsolePtyPipeline::m_pty</text>
+          <text x="116" y="428" fill="#94a3b8" font-family="Consolas, monospace" font-size="10.5">PtyProcess::ioThreadMain() (settle=0ms)</text>
+          <text x="116" y="446" fill="#6ee7b7" font-family="Consolas, monospace" font-size="10">VtStreamAdapter -&gt; Console::write()</text>
+          <text x="116" y="460" fill="#64748b" font-family="Consolas, monospace" font-size="9.5">m_restart_if_running = false</text>
+        </g>
+
+        <!-- Thread 5: PTY B (2D) -->
+        <g class="node-group" data-node="pty_b">
+          <rect class="node-box" x="560" y="364" width="340" height="104" rx="12" fill="#131e31" stroke="#3b5170" stroke-width="1.6"/>
+          <text x="578" y="387" fill="#f59e0b" font-family="Consolas, monospace" font-size="11" font-weight="700">THREAD 5 · PIPELINE B (2D TERMINAL)</text>
+          <text x="578" y="408" fill="#f8fafc" font-size="13.5" font-weight="700">TerminalPipeline::m_pty</text>
+          <text x="578" y="428" fill="#94a3b8" font-family="Consolas, monospace" font-size="10.5">PtyProcess::ioThreadMain() (settle=8ms)</text>
+          <text x="578" y="446" fill="#67e8f9" font-family="Consolas, monospace" font-size="10">waitUntil(+8ms) -&gt; resizeAndFeed()</text>
+          <text x="578" y="460" fill="#64748b" font-family="Consolas, monospace" font-size="9.5">m_restart_if_running = true</text>
+        </g>
+
+        <!-- OS Ext node -->
+        <g class="node-group" data-node="os_ext">
+          <rect class="node-box" x="62" y="512" width="300" height="36" rx="8" fill="#10211c" stroke="#34d399" stroke-width="1.4"/>
+          <text x="212" y="534" text-anchor="middle" fill="#6ee7b7" font-family="Consolas, monospace" font-size="11" font-weight="600">OS Pipes / ConPTY / Child Process Exit</text>
+        </g>
+
+        <!-- smoke waitForIdle node -->
+        <g class="node-group" data-node="smoke_cv">
+          <rect class="node-box" x="415" y="512" width="170" height="36" rx="8" fill="#1b1530" stroke="#a78bfa" stroke-width="1.4"/>
+          <text x="500" y="534" text-anchor="middle" fill="#c4b5fd" font-family="Consolas, monospace" font-size="11" font-weight="600">m_idle_cv (waitForIdle)</text>
+        </g>
+
+        <g class="node-group" data-node="os_ext">
+          <rect class="node-box" x="615" y="512" width="285" height="36" rx="8" fill="#10211c" stroke="#34d399" stroke-width="1.4"/>
+          <text x="757" y="534" text-anchor="middle" fill="#6ee7b7" font-family="Consolas, monospace" font-size="11" font-weight="600">ConPTY Repaint (~0.3ms) &amp; PTY Output</text>
+        </g>
+
+        <!-- Animated signal pulse -->
+        <circle id="signalPulse" r="6" fill="#f8fafc" filter="url(#glow-cyan)" cx="-20" cy="-20" opacity="0"/>
+      </svg>
+
+      <div class="legend">
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--cyan);"></span><code>AnyWakeableRef::wake()</code>（<code>m_display</code> / <code>m_cli_wake_signal</code>）</span>
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--amber);"></span>内部 PTY 唤醒（<code>m_pty.wake()</code> / <code>requestStop()</code>）</span>
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--emerald);"></span>OS I/O 事件（重定向管道 / ConPTY / 退出）</span>
+        <span class="legend-item"><span class="legend-swatch" style="background: var(--violet);"></span>条件变量（<code>m_idle_cv</code> &rarr; <code>--smoke</code>）</span>
+        <span class="pulse-hint">提示：点击节点或线条锁定详情</span>
+      </div>
+    </div>
+
+    <aside class="inspector" id="inspector">
+      <div class="inspector-header">
+        <h2 class="inspector-title" id="inspTitle">总览：5 线程协作</h2>
+        <span class="inspector-tag" id="inspTag">OVERVIEW</span>
+      </div>
+      <div class="step-card" id="scenarioCard" style="display:none;">
+        <div class="step-meta">
+          <span id="stepTitle">Step 1/1</span>
+          <span id="stepRoute"></span>
+        </div>
+        <p class="step-desc" id="stepDesc"></p>
+        <div class="step-dots" id="stepDots"></div>
+      </div>
+      <div class="inspector-body" id="inspBody"></div>
+    </aside>
+  </div>
+
+  <!-- Section 2: Lost-Wakeup Prevention -->
+  <div class="section-title"><span class="section-num">02</span> 防丢失唤醒（Lost-Wakeup）三大核心机制</div>
+  <div class="grid-3">
+    <div class="card">
+      <h3>WakeSignal（CLI 线程） <span class="card-sub">app_session.h:29-45</span></h3>
+      <p>利用 C++20 <code>std::atomic&lt;bool&gt;::wait</code> 实现无锁（无 mutex / condvar）二进制信号量，满足 <code>con::wakeable_c</code>。</p>
+      <pre class="code-block">void wake() noexcept {
+  m_notified.store(true, std::memory_order_release);
+  m_notified.notify_one();
+}
+void wait() noexcept {
+  while (not m_notified.exchange(false, std::memory_order_acq_rel)) {
+    m_notified.wait(false, std::memory_order_acquire);
+  }
+}</pre>
+      <ul>
+        <li>若 <code>wake()</code> 在 <code>wait()</code> 之前到达，<code>exchange(false)</code> 直接消费 <code>true</code> 并返回，绝不漏唤醒。</li>
+        <li>若并发 <code>wake()</code> 恰好插在 <code>exchange</code> 与 <code>wait(false)</code> 之间，<code>wait(false)</code> 发现值已变为 <code>true</code> 会立刻返回。</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h3>PTY 唤醒代际计数 <span class="card-sub">PseudoTerminalImpl.cpp:160-247</span></h3>
+      <p><code>PseudoTerminalImpl</code> 维护 <code>m_wake_gen</code> 与 <code>m_acked_wake_gen</code>，配合手动复位事件（Win32 <code>CreateEventW</code> / Linux <code>eventfd</code>）。</p>
+      <pre class="code-block">void wake() noexcept {
+  m_wake_gen.fetch_add(1u, std::memory_order_acq_rel);
+  m_backend.signalWake();
+}
+bool canWait() const noexcept {
+  return not isStopRequested() and not hasPendingWake()
+     and not m_backend.hasPendingIo(canAcceptOutput());
+}</pre>
+      <ul>
+        <li><code>drainReadyIo()</code> 开头先读取 <code>gen</code>，调用 <code>resetWake()</code>，仅当 <code>m_wake_gen == gen</code> 时才推进 <code>m_acked_wake_gen</code>。</li>
+        <li>即使另一线程在复位瞬间调用了 <code>wake()</code>，两代际仍不等，<code>canWait()</code> 返回 <code>false</code>，确保立刻再跑一轮。</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h3>win::Display 跨模态唤醒 <span class="card-sub">win32_display.cpp:140-250</span></h3>
+      <p>Windows 拖曳窗口标题栏或边框时会进入 OS 内部模态消息循环，普通 <code>PostThreadMessageW</code> 会被丢弃。</p>
+      <pre class="code-block">// HWND_MESSAGE 存活于模态循环内
+PostMessageW(wake_hwnd, k_wm_app_wake, 0, 0);
+
+// wait_until() 防止消息到达与阻塞之间的竞态
+MsgWaitForMultipleObjectsEx(
+  n, handles, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);</pre>
+      <ul>
+        <li><code>HWND_MESSAGE</code> 隐藏消息窗口让后台线程的 <code>wake()</code> 在模态拖拽期间也能可靠送达。</li>
+        <li><code>MWMO_INPUTAVAILABLE</code> 保证即使消息在最后一次 <code>PeekMessageW</code> 后才入队，阻塞调用也会立即返回。</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Section 3: Registries & Cross-Platform Table -->
+  <div class="section-title"><span class="section-num">03</span> 所有 wake() 注入点清单（AnyWakeableRef）</div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>注册位置</th>
+          <th>持有者 / 枚举槽位</th>
+          <th>绑定目标</th>
+          <th>触发时机</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="cite">app/app_session.cpp:61</span></td>
+          <td><code>Console</code> / <code>WakeTargetKind::eOutput</code></td>
+          <td><span class="tag tag-cyan">m_display</span></td>
+          <td><code>write()</code>、<code>clear(eOutput)</code>、<code>setInputPrompt()</code>、提交行回显完成</td>
+        </tr>
+        <tr>
+          <td><span class="cite">app/app_session.cpp:62</span></td>
+          <td><code>Console</code> / <code>WakeTargetKind::eInput</code></td>
+          <td><span class="tag tag-cyan">m_cli_wake_signal</span></td>
+          <td><code>submitLine()</code> / <code>applyAction(eSubmit)</code> 推送新命令到已提交队列后</td>
+        </tr>
+        <tr>
+          <td><span class="cite">app/app_session.cpp:76</span></td>
+          <td><code>ConsolePtyPipeline</code> &rarr; <code>PtyProcess::m_wake_target</code></td>
+          <td><span class="tag tag-cyan">m_display</span></td>
+          <td>1D PTY 进程启动、失败、resize 结束、stop 或 exit 后（输出同时经 <code>Console::eOutput</code>）</td>
+        </tr>
+        <tr>
+          <td><span class="cite">app/app_session.cpp:77</span></td>
+          <td><code>TerminalPipeline</code> &rarr; <code>TerminalEmulator</code> (<code>eScreen</code>)</td>
+          <td><span class="tag tag-cyan">m_display</span></td>
+          <td><code>VirtualTerminal</code> 画面因 <code>feed()</code> / <code>resize()</code> / <code>clearScrollback()</code> 变化</td>
+        </tr>
+        <tr>
+          <td><span class="cite">app/app_session.cpp:77</span></td>
+          <td><code>TerminalPipeline</code> &rarr; <code>PtyProcess::m_wake_target</code></td>
+          <td><span class="tag tag-cyan">m_display</span></td>
+          <td>2D PTY 进程启动、失败、resize settle 完成、stop 或 exit 后</td>
+        </tr>
+        <tr>
+          <td><span class="cite">app/app_session.cpp:83</span></td>
+          <td><code>InputRouterHost::m_on_workspace_changed</code></td>
+          <td><span class="tag tag-cyan">m_display</span></td>
+          <td><code>/cd</code> 更新共享 <code>WorkspaceState</code> 后通知 UI 刷新 CWD 显示</td>
+        </tr>
+        <tr>
+          <td><span class="cite">app/app_session.cpp:84-87</span></td>
+          <td><code>InputRouterHost::m_on_quit_requested</code></td>
+          <td><span class="tag tag-cyan">m_display</span></td>
+          <td><code>/quit</code> / <code>/exit</code> 置 <code>m_running = false</code> 后唤醒主循环及时退出</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section-title"><span class="section-num">04</span> 跨平台底层 OS 原语对照（Win32 vs Linux/POSIX）</div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>组件</th>
+          <th>Wait 调用方</th>
+          <th>Win32 原语</th>
+          <th>Linux / POSIX 原语</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>lcf::win::Display</code></td>
+          <td>主线程（当前按 VSync 运行，可切 <code>wait()</code>）</td>
+          <td><code>MsgWaitForMultipleObjectsEx(..., MWMO_INPUTAVAILABLE)</code> + <code>HWND_MESSAGE</code> / <code>PostMessageW</code>（<code>waitUntil</code> 用高精度 <code>WaitableTimer</code>）</td>
+          <td>Wayland / XCB：<code>::poll()</code> 监听显示连接 fd + <code>eventfd</code></td>
+        </tr>
+        <tr>
+          <td><code>lcf::console::Console</code></td>
+          <td><code>ConsoleHost::m_io_thread</code></td>
+          <td><code>WaitForMultipleObjects</code> 监听 Overlapped <code>stdout</code>/<code>stderr</code> 管道事件 + 手动复位 <code>CreateEventW</code>（<code>SetEvent</code>/<code>ResetEvent</code>）</td>
+          <td><code>::poll()</code> 监听 <code>stdout</code>/<code>stderr</code> 管道 fd + <code>eventfd</code>（回退 <code>pipe</code>）</td>
+        </tr>
+        <tr>
+          <td><code>lcf::pty::PseudoTerminal</code></td>
+          <td><code>PtyProcess::m_io_thread</code>（管线 A &amp; B 各一份）</td>
+          <td><code>WaitForMultipleObjects</code> 监听 ConPTY Overlapped 输出管道 + 进程句柄 <code>m_process_uh</code> + 手动复位 <code>CreateEventW</code></td>
+          <td><code>::poll()</code> 监听 PTY master fd + 子进程退出信号 + <code>eventfd</code>（回退 <code>pipe</code>）</td>
+        </tr>
+        <tr>
+          <td><code>WakeSignal</code></td>
+          <td><code>cli_thread</code></td>
+          <td colspan="2">纯 C++20 标准库：<code>std::atomic&lt;bool&gt;::wait()</code> / <code>notify_one()</code>（底层由 libc++/MSVC/libstdc++ 映射到 futex / <code>WaitOnAddress</code>）</td>
+        </tr>
+        <tr>
+          <td><code>PtyProcess::waitForIdle</code></td>
+          <td><code>smoke_test.cpp</code>（无界面测试）</td>
+          <td colspan="2">纯 C++ 标准库：<code>std::condition_variable::wait_for()</code> + <code>m_mutex</code>，在请求完成 / stop / exit 时 <code>notify_all()</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Section 5: Takeaways & Reading Jump List -->
+  <div class="section-title"><span class="section-num">05</span> 关键设计结论与源码定位清单</div>
+  <div class="checklist">
+    <div class="check-item">
+      <strong>1. 零反向依赖的唤醒桥接</strong>
+      <code>window</code>、<code>console</code>、<code>pty</code>、<code>vterm</code> 彼此零依赖，各自通过 <code>wakeable_c&lt;T&gt;</code> concept 和非拥有 <code>AnyWakeableRef</code> 接收任何拥有 <code>void wake() noexcept</code> 的对象。定位：<code>app/app_session.cpp:24-26</code>。
+    </div>
+    <div class="check-item">
+      <strong>2. 两阶段退出顺序保证零 UAF / 零死锁</strong>
+      退出时必须先置 <code>m_running=false</code> &rarr; <code>m_cli_wake_signal.wake()</code> &rarr; <code>cli_thread.join()</code>，确认 CLI 不再访问 <code>m_console_pty_pipeline</code> 后，再依次 <code>requestStop()</code> + <code>join()</code> PTY B、PTY A，销毁窗口，最后关闭 <code>ConsoleHost</code>。定位：<code>app/app_session.cpp:167-181</code>。
+    </div>
+    <div class="check-item">
+      <strong>3. 为什么 2D 终端多一个 <code>waitUntil(+8ms)</code></strong>
+      ConPTY 收到 resize 后约 <code>0.3ms</code> 会吐出重绘字节块；<code>PtyProcess</code> 先用 <code>m_pty.waitUntil(now + 8ms)</code> 等它落地并 <code>drainReadyIo()</code>，再在 <code>m_screen_gate_mutex</code> 独占锁内原子 <code>resizeAndFeed()</code>，UI 单帧跳转不撕裂。定位：<code>pty/pty_process.cpp:302-307</code>、<code>app/terminal_pipeline.cpp:34,52-60</code>。
+    </div>
+    <div class="check-item">
+      <strong>4. 锁外唤醒铁律（防死锁）</strong>
+      所有库与 <code>PtyProcess</code> 均严格遵守：绝不在持有内部 <code>m_mutex</code> 或 <code>m_screen_gate_mutex</code> 时调用 <code>wake()</code>、<code>notify_all()</code>、回调或阻塞 <code>m_pty.write()</code>（例如 <code>drain_replies()</code> 在释放 <code>gate</code> 后执行）。定位：<code>vterm/terminal_emulator.cpp:73-80</code>、<code>pty/pty_process.cpp:331-341</code>。
+    </div>
+  </div>
+
+  <footer>
+    离线交互式图解 · 基于 <code>examples/console_app</code> 三层架构源码生成 · 零外部依赖
+  </footer>
+</div>
+
+<script>
+(() => {
+  const NODES = {
+    hub_display: {
+      title: "win::Display (唤醒枢纽)",
+      tag: "WAKE HUB",
+      wait: "m_display.wait() / waitUntil()（当前主循环走 VSync 轮询）",
+      wake: "Console::eOutput、ConsolePtyPipeline::m_wake_target、TerminalEmulator::eScreen、TerminalPipeline::m_wake_target、InputRouter(/cd, /quit)",
+      os: "Win32: HWND_MESSAGE + PostMessageW + MsgWaitForMultipleObjectsEx(MWMO_INPUTAVAILABLE)\nLinux: Wayland/XCB poll() + eventfd",
+      file: "window/src/platform/win32/win32_display.cpp:140-250",
+      code: `void wake(PlatformDisplayStorage & storage) noexcept {\n  if (HWND h = display_of(storage).m_wake_hwnd.load(acquire))\n    PostMessageW(h, k_wm_app_wake, 0, 0);\n}`
+    },
+    ui: {
+      title: "Thread 1 — Main / UI 线程",
+      tag: "UI THREAD",
+      wait: "当前通过 DX11 Present(1, 0) VSync 节流持续帧循环；若改为纯事件驱动，可直接在空闲帧调用 m_display.wait()。",
+      wake: "提交行触发 Console::eInput -> m_cli_wake_signal；点击按钮/resize/stop/shutdown 触发 m_pty.wake() 或 m_console.requestStop()。",
+      os: "主线程独占 OS 消息队列与窗口句柄；退出时负责按安全顺序 join 所有后台线程。",
+      file: "app/app_session.cpp:139-171",
+      code: `while (m_running.load(std::memory_order_acquire)) {\n  this->processWindowEvents();\n  // renderMainWindow() + renderDetachedConsole()\n  // DX11 SwapChain->Present(1, 0);\n}`
+    },
+    console_io: {
+      title: "Thread 2 — Console I/O 线程",
+      tag: "WORKER THREAD",
+      wait: "m_console.canWait() ? m_console.wait() : 继续排空管道（零忙等阻塞）",
+      wake: "1. 重定向 stdout/stderr 管道有新字节（如 log::info / std::cout）\n2. ConsoleHost::shutdown() -> m_console.requestStop() 触发 wake event",
+      os: "Win32: WaitForMultipleObjects(stdout/stderr Overlapped 事件 + CreateEventW)\nLinux: poll(stdout/stderr fd + eventfd)",
+      file: "console/console_host.cpp:32-38",
+      code: `while (not m_console.isStopRequested()) {\n  m_console.drainReadyIo();\n  if (m_console.canWait()) { m_console.wait(); }\n}\nm_console.drainReadyIo();`
+    },
+    hub_input: {
+      title: "WakeSignal (m_cli_wake_signal)",
+      tag: "WAKE HUB",
+      wait: "被 cli_thread 调用 m_cli_wake_signal.wait()",
+      wake: "UI 线程提交命令行后，由 ConsoleImpl::finishLineSubmission() 经 WakeTargetKind::eInput 调用 wake()",
+      os: "纯 C++20 std::atomic<bool>::wait / notify_one（零 mutex、零堆分配）",
+      file: "app/app_session.h:29-45",
+      code: `struct WakeSignal {\n  void wake() noexcept {\n    m_notified.store(true, std::memory_order_release);\n    m_notified.notify_one();\n  }\n  void wait() noexcept {\n    while (not m_notified.exchange(false, std::memory_order_acq_rel))\n      m_notified.wait(false, std::memory_order_acquire);\n  }\n  std::atomic<bool> m_notified {false};\n};`
+    },
+    cli: {
+      title: "Thread 3 — CLI 线程",
+      tag: "WORKER THREAD",
+      wait: "排空 console.tryPopSubmittedLine() 后阻塞在 m_cli_wake_signal.wait()",
+      wake: "1. Console::eInput（用户回车 / Send）\n2. 主线程退出时显式 m_running = false; m_cli_wake_signal.wake();",
+      os: "C++20 原子等待；负责执行 /cmd、!shell、active PTY stdin 与 /progress 演示。",
+      file: "app/app_session.cpp:127-137",
+      code: `while (m_running.load(std::memory_order_acquire)) {\n  while (auto line = console.tryPopSubmittedLine()) {\n    if (not m_input_router.executeLine(*line)) { return; }\n  }\n  if (not m_running.load(std::memory_order_acquire)) { break; }\n  m_cli_wake_signal.wait();\n}`
+    },
+    pty_a: {
+      title: "Thread 4 — Pipeline A (1D PTY)",
+      tag: "PTY THREAD A",
+      wait: "PtyProcess::ioThreadMain() -> m_pty.canWait() ? m_pty.wait() : 继续排空（m_resize_settle_delay = 0ms）",
+      wake: "1. CLI/UI 调用 spawn/stop/resize -> m_pty.wake()\n2. 子进程输出或退出（ConPTY/PTY 管道与进程句柄）\n3. shutdown() -> m_pty.requestStop()",
+      os: "Win32: WaitForMultipleObjects(ConPTY 输出事件 + 进程句柄 + CreateEventW)\nLinux: poll(PTY master fd + eventfd)",
+      file: "pty/pty_process.cpp:172-183",
+      code: `while (not m_stopping.load(std::memory_order_acquire)) {\n  this->processPendingRequest();\n  this->processPendingResize();\n  m_pty.drainReadyIo();\n  this->flushOutputBatchEnd();\n  if (m_stopping.load(std::memory_order_acquire)) { break; }\n  if (m_pty.canWait()) { (void)m_pty.wait(); }\n}`
+    },
+    pty_b: {
+      title: "Thread 5 — Pipeline B (2D Terminal)",
+      tag: "PTY THREAD B",
+      wait: "空闲等 m_pty.wait()；执行 resize 时额外阻塞在 m_pty.waitUntil(now + 8ms) 等 ConPTY 重绘",
+      wake: "1. UI 发出 m_resize/start/stop -> m_pty.wake()\n2. ConPTY 重绘输出块或子进程退出\n3. shutdown() -> m_pty.requestStop()",
+      os: "与 Thread 4 复用同一 PtyProcess 实现，仅参数不同：m_resize_settle_delay=8ms、m_restart_if_running=true。",
+      file: "pty/pty_process.cpp:302-307",
+      code: `if (m_options.m_resize_settle_delay.count() > 0) {\n  const auto dl = clock_t::now() + m_options.m_resize_settle_delay;\n  if (m_pty.canWait()) { (void)m_pty.waitUntil(dl); }\n  m_pty.drainReadyIo();\n}`
+    },
+    os_ext: {
+      title: "OS 管道 / ConPTY / 子进程退出",
+      tag: "OS KERNEL",
+      wait: "内核维护管道缓冲区与进程退出状态对象",
+      wake: "一旦写入 stdout/stderr/ConPTY 或子进程终止，立即置位对应 HANDLE / fd，唤醒 Console I/O 或 PTY A/B。",
+      os: "Win32: Overlapped I/O + Process HANDLE\nLinux: POSIX pipe / PTY master fd",
+      file: "console/src/platform/win32/win32_io_redirect.cpp:195-211",
+      code: `// Win32 等待集合包含 wake event + 所有可读管道 event\nDWORD r = WaitForMultipleObjects(count, handles, FALSE, timeout);`
+    },
+    smoke_cv: {
+      title: "m_idle_cv (waitForIdle)",
+      tag: "CONDVAR",
+      wait: "仅在 --smoke 测试中调用 waitForIdle(5s)",
+      wake: "PtyProcess 在请求结束、spawn 失败、executeStop() 与 onPtyExit() 中（锁外）调用 m_idle_cv.notify_all()",
+      os: "std::condition_variable::wait_for(lock, timeout, predicate)",
+      file: "pty/pty_process.cpp:163-170",
+      code: `return m_idle_cv.wait_for(lock, timeout, [this] {\n  return not m_running.load(acquire)\n     and not m_request_in_flight\n     and std::holds_alternative<std::monostate>(m_pending_request);\n});`
+    }
+  };
+
+  const EDGES = {
+    ui_to_input_hub: { title: "UI -> m_cli_wake_signal (eInput)", desc: "ImGuiConsoleView::draw() 发出 actions.m_console.m_submit_line，由 AppSession::handleUiActions() 调用 console.setInputText() + console.applyAction(eSubmit)，再由 ConsoleImpl::finishLineSubmission() 在释放内部锁后通知 WakeTargetKind::eInput。", file: "app/app_session.cpp:205-208, console/src/internal/ConsoleImpl.cpp:412-423" },
+    input_hub_to_cli: { title: "m_cli_wake_signal -> cli_thread", desc: "m_notified.store(true, release) + notify_one() 唤醒正在 m_cli_wake_signal.wait() 的 CLI 线程。", file: "app/app_session.h:31-35" },
+    display_hub_to_ui: { title: "win::Display -> Main/UI", desc: "PostMessageW(k_wm_app_wake) 或 eventfd 写入；在事件驱动模式下唤醒主线程，在模态拖拽循环下仍可送达。", file: "window/src/platform/win32/win32_display.cpp:246-250" },
+    console_to_display: { title: "Console I/O -> win::Display (eOutput)", desc: "Console::write() / clear(eOutput) / setInputPrompt() 更新 m_revision 后触发 WakeTargetKind::eOutput。", file: "console/src/internal/ConsoleImpl.cpp:121,137,245" },
+    cli_to_console_pipe: { title: "cli_thread -> stdout 重定向管道 -> Console I/O", desc: "log::info / std::cout 写入被重定向的 stdout 管道，内核立刻唤醒 ConsoleHost::m_io_thread 的 WaitForMultipleObjects/poll。", file: "console/console_host.cpp:33-36" },
+    cli_to_pty_a: { title: "cli_thread -> PTY A (m_pty.wake)", desc: "执行 /run、!cmd、/attach 或 /detach 时写入 m_pending_request 并调用 m_pty.wake()，唤醒 Thread 4。", file: "pty/pty_process.cpp:88-103,344-351" },
+    ui_to_pty_a: { title: "UI -> PTY A (resize / stop / requestStop)", desc: "面板缩放、点击 Kill/Stop 或关闭应用时经 actions.m_console.m_grid_resize 等意图由 AppSession::handleUiActions() 调用 m_pty.resize()/stop()/requestStop() 并唤醒 Thread 4。", file: "app/app_session.cpp:195-209" },
+    ui_to_pty_b: { title: "UI -> PTY B (m_pty.wake)", desc: "ImGuiTerminalView 产生 TerminalInputActions（如防抖后的 m_resize、Shell、Stop）后，由 TerminalPipeline 唤醒 Thread 5。", file: "app/terminal_pipeline.cpp:114-127" },
+    pty_a_to_display: { title: "PTY A -> win::Display", desc: "子进程输出经 VtStreamAdapter -> Console::write() 触发 eOutput；启停/退出同时触发 m_wake_target.wake()。", file: "app/console_pty_pipeline.cpp:39-87" },
+    pty_b_to_display: { title: "PTY B -> win::Display", desc: "TerminalEmulator::feed()/resizeAndFeed() 触发 vterm::eScreen；PtyProcess 启停/退出/resize 结束触发 notifyWakeTarget()。", file: "app/terminal_pipeline.cpp:31-69" },
+    cli_to_display: { title: "cli_thread -> win::Display (/cd, /quit)", desc: "/cd 修改 WorkspaceState 后调用 m_on_workspace_changed()；/quit 置 m_running=false 后调用 m_display.wake()。", file: "app/app_session.cpp:83-87" },
+    os_stdio_to_console: { title: "OS 重定向管道 -> Console I/O", desc: "任意线程向 std::cout / std::cerr 写入都会直接唤醒 Console I/O 线程的 wait()。", file: "console/src/platform/win32/win32_io_redirect.cpp:195-211" },
+    os_to_pty_a: { title: "OS ConPTY A -> Thread 4", desc: "子进程输出字节或进程退出触发 Overlapped 事件 / 进程句柄，唤醒 PtyProcess::wait()。", file: "pty/src/platform/win32/win32_pseudo_terminal.cpp:487-499" },
+    os_to_pty_b: { title: "OS ConPTY B -> Thread 5", desc: "ConPTY 吐出 VT 字节或 resize 后约 0.3ms 的重绘块，唤醒 wait() 或 waitUntil(now + 8ms)。", file: "pty/pty_process.cpp:302-307" },
+    pty_a_to_smoke: { title: "PTY A -> m_idle_cv", desc: "请求结束/失败/stop/exit 时在锁外 notify_all()，唤醒 smoke_test.cpp 中的 waitForIdle(5s)。", file: "pty/pty_process.cpp:203,241,276,340" },
+    pty_b_to_smoke: { title: "PTY B -> m_idle_cv", desc: "同上，让 --smoke 无需轮询即可在子进程退出瞬间继续读取 ScreenBuffer。", file: "app/smoke_test.cpp:62" },
+    ui_to_console_stop: { title: "UI -> Console I/O (requestStop)", desc: "退出最后阶段调用 m_console.requestStop()，置标志位并触发 wake event 让 Console I/O 排空并退出。", file: "console/console_host.cpp:43-51" }
+  };
+
+  const SCENARIOS = {
+    log: {
+      name: "场景 1：输入 /log info hi",
+      steps: [
+        { edge: "ui_to_input_hub", src: "ui", dst: "hub_input", label: "提交命令行", desc: "ImGuiConsoleView::draw() 仅发出 actions.m_console.m_submit_line；AppSession::handleUiActions() 调用 console.setInputText() + console.applyAction(eSubmit)，随后 ConsoleImpl 在锁外执行 finishLineSubmission() 触发 WakeTargetKind::eInput -> m_cli_wake_signal.wake()。" },
+        { edge: "input_hub_to_cli", src: "hub_input", dst: "cli", label: "唤醒 CLI", desc: "m_cli_wake_signal 将 m_notified 置 true 并调用 notify_one()，正在 wait() 的 cli_thread 立即返回并弹出 \"/log info hi\"。" },
+        { edge: "cli_to_console_pipe", src: "cli", dst: "console_io", label: "写入 stdout", desc: "InputRouter 经 CommandEngine 派发至 log::info(\"hi\")，同步写入被重定向的 stdout 管道，内核事件立刻唤醒 ConsoleHost::m_io_thread。" },
+        { edge: "console_to_display", src: "console_io", dst: "hub_display", label: "eOutput wake", desc: "Console I/O 调用 drainReadyIo() 解析 ANSI 并递增 m_revision，随后触发 WakeTargetKind::eOutput -> m_display.wake()。" },
+        { edge: "display_hub_to_ui", src: "hub_display", dst: "ui", label: "UI 刷新", desc: "主线程收到唤醒信号（当前亦由 VSync 驱动），通过 revision-gated ReadBuffer 拉取最新行并渲染。" }
+      ]
+    },
+    bang: {
+      name: "场景 2：执行 !git status (1D)",
+      steps: [
+        { edge: "ui_to_input_hub", src: "ui", dst: "hub_input", label: "提交 !git status", desc: "ImGuiConsoleView::draw() 发出 actions.m_console.m_submit_line，AppSession::handleUiActions() 调用 console.setInputText() + applyAction(eSubmit)，经 eInput 唤醒 m_cli_wake_signal。" },
+        { edge: "input_hub_to_cli", src: "hub_input", dst: "cli", label: "唤醒 CLI", desc: "cli_thread 醒来，InputRouter 识别 '!' 前缀，调用 ConsolePtyPipeline::runShellCommand(\"git status\")。" },
+        { edge: "cli_to_pty_a", src: "cli", dst: "pty_a", label: "m_pty.wake()", desc: "PtyProcess::spawn() 在 m_mutex 下写入 SpawnRequest (tag=0) 并调用 m_pty.wake()，唤醒 Thread 4（m_resize_settle_delay=0ms）。" },
+        { edge: "os_to_pty_a", src: "os_ext", dst: "pty_a", label: "子进程输出", desc: "git status 输出 ANSI 字节流唤醒 Thread 4；drainReadyIo() 逐块喂给 VtStreamAdapter 降维过滤。" },
+        { edge: "pty_a_to_display", src: "pty_a", dst: "hub_display", label: "写入 Console + 唤醒 UI", desc: "VtStreamAdapter 回调 console.write(eStdout, text) 触发 eOutput；子进程结束时同时触发 notifyWakeTarget()。" },
+        { edge: "pty_a_to_smoke", src: "pty_a", dst: "smoke_cv", label: "notify_all", desc: "onPtyExit() 释放 m_mutex 后调用 m_idle_cv.notify_all()，--smoke 模式的 waitForIdle(5s) 立即放行。" }
+      ]
+    },
+    resize: {
+      name: "场景 3：2D 终端缩放 (8ms settle)",
+      steps: [
+        { edge: "ui_to_pty_b", src: "ui", dst: "pty_b", label: "防抖后 resize", desc: "ImGuiTerminalView 完成 0.12s 拖拽防抖后发出 TerminalInputActions::m_resize；TerminalPipeline 调用 m_pty.resize() 并唤醒 Thread 5。" },
+        { edge: "os_to_pty_b", src: "os_ext", dst: "pty_b", label: "waitUntil(+8ms)", desc: "Thread 5 先刷完旧尺寸输出批，再执行 m_pty.resize()，随后调用 m_pty.waitUntil(now + 8ms) 等待 ConPTY 约 0.3ms 的重绘块并 drainReadyIo()。" },
+        { edge: "pty_b_to_display", src: "pty_b", dst: "hub_display", label: "原子更新 + wake", desc: "m_on_resize_settled 在 m_screen_gate_mutex 独占锁内原子执行 resizeAndFeed()，解锁后刷 readReplies()，再通过 vterm::eScreen 与 notifyWakeTarget() 唤醒 m_display。" },
+        { edge: "display_hub_to_ui", src: "hub_display", dst: "ui", label: "单帧跳转渲染", desc: "UI 线程经 m_screen_gate_mutex 共享锁读取一致的新尺寸 ScreenBuffer，整屏单帧跳转无撕裂。" }
+      ]
+    },
+    shutdown: {
+      name: "场景 4：优雅关闭链路",
+      steps: [
+        { edge: "cli_to_display", src: "cli", dst: "hub_display", label: "/quit 触发退出", desc: "用户输入 /quit（或点击主窗口关闭）：置 m_running=false 并调用 m_display.wake() 立即中断主循环等待。" },
+        { edge: "input_hub_to_cli", src: "hub_input", dst: "cli", label: "先 join CLI", desc: "主线程先执行 m_cli_wake_signal.wake() 并 cli_thread.join()，确保 CLI 线程不再触碰 m_console_pty_pipeline（修复 UAF 竞态）。" },
+        { edge: "ui_to_pty_b", src: "ui", dst: "pty_b", label: "停 PTY B", desc: "m_terminal_pipeline.shutdown() 调用 m_pty.requestStop() 唤醒 Thread 5 并 join，随后释放 TerminalEmulator。" },
+        { edge: "ui_to_pty_a", src: "ui", dst: "pty_a", label: "停 PTY A", desc: "m_console_pty_pipeline.shutdown() 调用 m_pty.requestStop() 唤醒 Thread 4 并 join，清零 m_attached_repl。" },
+        { edge: "ui_to_console_stop", src: "ui", dst: "console_io", label: "停 Console I/O", desc: "销毁窗口后调用 m_console_host.shutdown()：requestStop() 唤醒 Console I/O 线程，join 后 detachStandardStreams() 恢复 stdio。" }
+      ]
+    }
+  };
+
+  let currentScenario = "explore";
+  let stepIndex = 0;
+  let timer = null;
+  let animRaf = null;
+
+  const inspTitle = document.getElementById("inspTitle");
+  const inspTag = document.getElementById("inspTag");
+  const inspBody = document.getElementById("inspBody");
+  const scenarioCard = document.getElementById("scenarioCard");
+  const stepTitle = document.getElementById("stepTitle");
+  const stepRoute = document.getElementById("stepRoute");
+  const stepDesc = document.getElementById("stepDesc");
+  const stepDots = document.getElementById("stepDots");
+  const playbackControls = document.getElementById("playbackControls");
+  const btnPlay = document.getElementById("btnPlay");
+  const signalPulse = document.getElementById("signalPulse");
+
+  const nodeGroups = Array.from(document.querySelectorAll(".node-group"));
+  const edgeGroups = Array.from(document.querySelectorAll(".edge-group"));
+  const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function clearClasses() {
+    nodeGroups.forEach(n => n.classList.remove("selected", "dimmed", "active-src", "active-dst"));
+    edgeGroups.forEach(e => e.classList.remove("highlight", "dimmed", "scenario-active"));
+  }
+
+  function stopAnim() {
+    if (animRaf !== null) { cancelAnimationFrame(animRaf); animRaf = null; }
+    signalPulse.setAttribute("opacity", "0");
+  }
+
+  function stopTimer() {
+    if (timer !== null) { clearInterval(timer); timer = null; }
+    btnPlay.innerHTML = "&#9654; Play";
+  }
+
+  function animatePulse(edgeId) {
+    stopAnim();
+    const path = document.getElementById("path-" + edgeId);
+    if (!path || typeof path.getTotalLength !== "function") return;
+    const len = path.getTotalLength();
+    const duration = 1150;
+    const start = performance.now();
+    signalPulse.setAttribute("opacity", "1");
+    function frame(now) {
+      const t = Math.min(1, ((now - start) % duration) / duration);
+      const pt = path.getPointAtLength(t * len);
+      signalPulse.setAttribute("cx", pt.x.toFixed(1));
+      signalPulse.setAttribute("cy", pt.y.toFixed(1));
+      animRaf = requestAnimationFrame(frame);
+    }
+    animRaf = requestAnimationFrame(frame);
+  }
+
+  function renderOverview() {
+    clearClasses();
+    stopAnim();
+    scenarioCard.style.display = "none";
+    inspTitle.textContent = "总览：5 线程协作";
+    inspTag.textContent = "OVERVIEW";
+    inspBody.innerHTML = `
+      <div class="kv-block">
+        <div class="kv-label">核心原则</div>
+        <div class="kv-value">所有后台线程统一遵循 <code>drain -&gt; canWait() -&gt; wait()</code>，零忙等；跨库唤醒全部走非拥有 <code>AnyWakeableRef</code>。</div>
+      </div>
+      <div class="kv-block">
+        <div class="kv-label">如何交互</div>
+        <div class="kv-value">点击左侧任意<strong>线程卡片</strong>或<strong>信号箭头</strong>查看对应的 wait/wake 调用、OS 原语及源码片段；或切换到上方<strong>场景 1–4</strong>观看信号脉冲动画。</div>
+      </div>
+      <div class="kv-block">
+        <div class="kv-label">两个唤醒枢纽</div>
+        <div class="kv-value">
+          <strong style="color:#22d3ee">m_display</strong>：汇聚 5 个 UI 刷新/退出信号。<br>
+          <strong style="color:#22d3ee">m_cli_wake_signal</strong>：专用于 UI &rarr; CLI 命令行投递。
+        </div>
+      </div>`;
+  }
+
+  function selectNode(nodeId) {
+    stopTimer();
+    stopAnim();
+    currentScenario = "explore";
+    tabBtns.forEach(b => b.classList.toggle("active", b.dataset.scenario === "explore"));
+    playbackControls.style.opacity = "0.45";
+    scenarioCard.style.display = "none";
+    clearClasses();
+
+    const connectedNodes = new Set([nodeId]);
+    edgeGroups.forEach(eg => {
+      if (eg.dataset.from === nodeId || eg.dataset.to === nodeId) {
+        eg.classList.add("highlight");
+        connectedNodes.add(eg.dataset.from);
+        connectedNodes.add(eg.dataset.to);
+      } else {
+        eg.classList.add("dimmed");
+      }
+    });
+    nodeGroups.forEach(ng => {
+      if (ng.dataset.node === nodeId) { ng.classList.add("selected"); }
+      else if (!connectedNodes.has(ng.dataset.node)) { ng.classList.add("dimmed"); }
+    });
+
+    const info = NODES[nodeId];
+    if (!info) return;
+    inspTitle.textContent = info.title;
+    inspTag.textContent = info.tag;
+    inspBody.innerHTML = `
+      <div class="kv-block">
+        <div class="kv-label">WAIT 阻塞点</div>
+        <div class="kv-value">${escapeHtml(info.wait)}</div>
+      </div>
+      <div class="kv-block">
+        <div class="kv-label">WAKE 唤醒源</div>
+        <div class="kv-value">${escapeHtml(info.wake).replace(/\n/g, "<br>")}</div>
+      </div>
+      <div class="kv-block">
+        <div class="kv-label">底层原语</div>
+        <div class="kv-value">${escapeHtml(info.os).replace(/\n/g, "<br>")}</div>
+      </div>
+      <div class="kv-block">
+        <div class="kv-label">${escapeHtml(info.file)}</div>
+        <pre class="code-block" style="margin-top:6px;">${escapeHtml(info.code)}</pre>
+      </div>`;
+  }
+
+  function selectEdge(edgeId) {
+    stopTimer();
+    currentScenario = "explore";
+    tabBtns.forEach(b => b.classList.toggle("active", b.dataset.scenario === "explore"));
+    playbackControls.style.opacity = "0.45";
+    scenarioCard.style.display = "none";
+    clearClasses();
+
+    const target = edgeGroups.find(e => e.dataset.edge === edgeId);
+    if (!target) return;
+    edgeGroups.forEach(eg => {
+      if (eg === target) { eg.classList.add("scenario-active"); }
+      else { eg.classList.add("dimmed"); }
+    });
+    nodeGroups.forEach(ng => {
+      if (ng.dataset.node === target.dataset.from) { ng.classList.add("active-src"); }
+      else if (ng.dataset.node === target.dataset.to) { ng.classList.add("active-dst"); }
+      else { ng.classList.add("dimmed"); }
+    });
+    animatePulse(edgeId);
+
+    const info = EDGES[edgeId];
+    inspTitle.textContent = info.title;
+    inspTag.textContent = "SIGNAL EDGE";
+    inspBody.innerHTML = `
+      <div class="kv-block">
+        <div class="kv-label">传递语义</div>
+        <div class="kv-value">${escapeHtml(info.desc)}</div>
+      </div>
+      <div class="kv-block">
+        <div class="kv-label">源码位置</div>
+        <div class="kv-value"><code>${escapeHtml(info.file)}</code></div>
+      </div>`;
+  }
+
+  function renderScenarioStep() {
+    const sc = SCENARIOS[currentScenario];
+    if (!sc) { renderOverview(); return; }
+    playbackControls.style.opacity = "1";
+    scenarioCard.style.display = "block";
+    const s = sc.steps[stepIndex];
+    clearClasses();
+
+    edgeGroups.forEach(eg => {
+      if (eg.dataset.edge === s.edge) { eg.classList.add("scenario-active"); }
+      else { eg.classList.add("dimmed"); }
+    });
+    nodeGroups.forEach(ng => {
+      if (ng.dataset.node === s.src) { ng.classList.add("active-src"); }
+      else if (ng.dataset.node === s.dst) { ng.classList.add("active-dst"); }
+      else { ng.classList.add("dimmed"); }
+    });
+    animatePulse(s.edge);
+
+    inspTitle.textContent = sc.name;
+    inspTag.textContent = `STEP ${stepIndex + 1}/${sc.steps.length}`;
+    stepTitle.textContent = `${stepIndex + 1}. ${s.label}`;
+    stepRoute.textContent = `${s.src} -> ${s.dst}`;
+    stepDesc.textContent = s.desc;
+
+    stepDots.innerHTML = sc.steps.map((_, i) => {
+      const cls = i === stepIndex ? "step-dot current" : (i < stepIndex ? "step-dot done" : "step-dot");
+      return `<button class="${cls}" data-step="${i}">${i + 1}</button>`;
+    }).join("");
+    stepDots.querySelectorAll(".step-dot").forEach(btn => {
+      btn.addEventListener("click", () => {
+        stopTimer();
+        stepIndex = Number(btn.dataset.step);
+        renderScenarioStep();
+      });
+    });
+
+    const edgeInfo = EDGES[s.edge];
+    inspBody.innerHTML = `
+      <div class="kv-block">
+        <div class="kv-label">当前通道</div>
+        <div class="kv-value"><strong>${escapeHtml(edgeInfo.title)}</strong><br><span class="cite">${escapeHtml(edgeInfo.file)}</span></div>
+      </div>
+      <div class="kv-block">
+        <div class="kv-label">目标节点摘要</div>
+        <div class="kv-value">${escapeHtml(NODES[s.dst].wait)}</div>
+      </div>`;
+  }
+
+  function startScenario(key) {
+    stopTimer();
+    currentScenario = key;
+    stepIndex = 0;
+    tabBtns.forEach(b => b.classList.toggle("active", b.dataset.scenario === key));
+    if (key === "explore") {
+      playbackControls.style.opacity = "0.45";
+      renderOverview();
+      return;
+    }
+    renderScenarioStep();
+  }
+
+  tabBtns.forEach(btn => btn.addEventListener("click", () => startScenario(btn.dataset.scenario)));
+  nodeGroups.forEach(ng => ng.addEventListener("click", () => selectNode(ng.dataset.node)));
+  edgeGroups.forEach(eg => eg.addEventListener("click", () => selectEdge(eg.dataset.edge)));
+
+  document.getElementById("btnPrev").addEventListener("click", () => {
+    const sc = SCENARIOS[currentScenario];
+    if (!sc) return;
+    stopTimer();
+    stepIndex = (stepIndex - 1 + sc.steps.length) % sc.steps.length;
+    renderScenarioStep();
+  });
+  document.getElementById("btnNext").addEventListener("click", () => {
+    const sc = SCENARIOS[currentScenario];
+    if (!sc) return;
+    stopTimer();
+    stepIndex = (stepIndex + 1) % sc.steps.length;
+    renderScenarioStep();
+  });
+  document.getElementById("btnPlay").addEventListener("click", () => {
+    if (currentScenario === "explore") { startScenario("log"); }
+    if (timer !== null) { stopTimer(); return; }
+    btnPlay.innerHTML = "&#10074;&#10074; Pause";
+    timer = setInterval(() => {
+      const sc = SCENARIOS[currentScenario];
+      if (!sc) { stopTimer(); return; }
+      stepIndex = (stepIndex + 1) % sc.steps.length;
+      renderScenarioStep();
+    }, 2900);
+  });
+  document.getElementById("btnReset").addEventListener("click", () => startScenario("explore"));
+
+  playbackControls.style.opacity = "0.45";
+  renderOverview();
+})();
+</script>
+</body>
+</html>
