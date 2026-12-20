@@ -36,12 +36,13 @@ private:
 
     void drawToolbar(const lcf::console::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions);
     GridDimensions drawOutputRegion(float footer_height);
-    void drawCompletionBar();
+    void drawCompletionBar(float list_height);
     void drawInputBar(lcf::console::Console & console, std::string_view prompt, bool pty_running, ConsoleInputActions & console_actions);
     int handleInputCallback(ImGuiInputTextCallbackData & data, lcf::console::Console & console);
     void refreshCompletions(lcf::console::Console & console);
     void applyCandidate(ImGuiInputTextCallbackData & data, lcf::console::Console & console, std::size_t index);
     std::string_view activeGhostHint(std::string_view input_text) const noexcept;
+    bool shouldApplyCandidateOnEnter(std::string_view typed_text) const noexcept;
 private:
     lcf::console::ReadBuffer m_read_buffer {};
     lcf::console::CompletionResult m_completion {};
@@ -53,9 +54,11 @@ private:
     bool m_pending_accept_hint = false;
     bool m_pending_clear_input = false;
     bool m_completion_dismissed = false;
+    bool m_candidate_selected_by_key = false;
     bool m_cursor_at_end = true;
     bool m_auto_scroll = true;
     bool m_focus_input_next = true;
+    bool m_scroll_candidate_into_view = false;
     std::uint64_t m_last_total_lines = 0;
 };
 

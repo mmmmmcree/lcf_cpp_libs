@@ -118,6 +118,8 @@ void sync_console_to_imgui(ImGuiInputTextCallbackData & data, const con::Console
     data.DeleteChars(0, data.BufTextLen);
     data.InsertChars(0, text.data(), text.data() + text.size());
     data.CursorPos = static_cast<int>(state.getCursorByteOffset());
+    data.SelectionStart = data.CursorPos;
+    data.SelectionEnd = data.CursorPos;
 }
 
 GridDimensions measure_terminal_grid(ImVec2 region_size) noexcept
@@ -153,10 +155,12 @@ void ImGuiConsoleView::draw(con::Console & console, const ConsoleProcessStatus &
 
     const bool show_candidates = not m_completion_dismissed and not m_completion.getCandidates().empty();
     const std::size_t visible_rows = std::min(m_completion.getCandidates().size(), k_max_visible_candidates);
+    float candidate_list_height = 0.0f;
     float candidate_bar_height = 0.0f;
     if (show_candidates) {
-        candidate_bar_height = static_cast<float>(visible_rows) * ImGui::GetTextLineHeightWithSpacing()
-            + ImGui::GetStyle().ItemSpacing.y * 2.0f;
+        candidate_list_height = static_cast<float>(visible_rows) * ImGui::GetTextLineHeightWithSpacing()
+            + ImGui::GetStyle().ItemSpacing.y;
+        candidate_bar_height = candidate_list_height + ImGui::GetStyle().ItemSpacing.y * 2.0f;
     }
     const float footer_height = candidate_bar_height + ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeightWithSpacing();
 
@@ -170,7 +174,7 @@ void ImGuiConsoleView::draw(con::Console & console, const ConsoleProcessStatus &
     ImGui::Separator();
 
     if (show_candidates) {
-        this->drawCompletionBar();
+        this->drawCompletionBar(candidate_list_height);
         ImGui::Separator();
     }
     this->drawInputBar(console, prompt, process_status.m_running, actions.m_console);
@@ -241,16 +245,23 @@ GridDimensions ImGuiConsoleView::drawOutputRegion(float footer_height)
     return measured;
 }
 
-void ImGuiConsoleView::drawCompletionBar()
+void ImGuiConsoleView::drawCompletionBar(float list_height)
 {
     const auto candidates = m_completion.getCandidates();
-    const std::size_t visible_count = std::min(candidates.size(), k_max_visible_candidates);
-    const auto visible_candidates = candidates.first(visible_count);
+    if (candidates.empty()) { return; }
     m_selected_candidate_index = std::min(m_selected_candidate_index, candidates.size() - 1u);
-    const float desc_column_x = compute_description_column_x(visible_candidates, ImGui::GetCursorPosX());
 
-    for (std::size_t i = 0u; i < visible_count; ++i) {
-        const con::CompletionCandidate & cand = visible_candidates[i];
+    if (not ImGui::BeginChild("##completion_list", ImVec2(0.0f, list_height), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+        ImGui::EndChild();
+        return;
+    }
+
+    const float desc_column_x = compute_description_column_x(candidates, ImGui::GetCursorPosX());
+    const float view_top = ImGui::GetWindowPos().y;
+    const float view_bottom = view_top + ImGui::GetWindowHeight();
+
+    for (std::size_t i = 0u; i < candidates.size(); ++i) {
+        const con::CompletionCandidate & cand = candidates[i];
         const bool is_selected = (i == m_selected_candidate_index);
         ImVec4 text_color = k_candidate_label_color;
         if (is_selected) { text_color = k_candidate_selected_color; }
@@ -263,6 +274,11 @@ void ImGuiConsoleView::drawCompletionBar()
             m_focus_input_next = true;
         }
         ImGui::PopStyleColor();
+        if (is_selected and m_scroll_candidate_into_view) {
+            if (ImGui::GetItemRectMin().y < view_top) { ImGui::SetScrollHereY(0.0f); }
+            else if (ImGui::GetItemRectMax().y > view_bottom) { ImGui::SetScrollHereY(1.0f); }
+            m_scroll_candidate_into_view = false;
+        }
         if (const std::string_view desc = cand.getDescription(); not desc.empty()) {
             ImGui::SameLine(desc_column_x);
             ImGui::PushStyleColor(ImGuiCol_Text, k_hint_text_color);
@@ -271,6 +287,7 @@ void ImGuiConsoleView::drawCompletionBar()
         }
         ImGui::PopID();
     }
+    ImGui::EndChild();
 }
 
 void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view prompt, bool pty_running, ConsoleInputActions & console_actions)
@@ -340,12 +357,17 @@ void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view pro
 
     ImGui::SameLine();
     const bool send_clicked = ImGui::Button("Send", ImVec2(-1.0f, 0.0f));
-    if (submitted or send_clicked) {
+    if (submitted and this->shouldApplyCandidateOnEnter(typed_text)) {
+        const std::size_t index = std::min(m_selected_candidate_index, m_completion.getCandidates().size() - 1u);
+        m_pending_candidate_index = index;
+        m_focus_input_next = true;
+    } else if (submitted or send_clicked) {
         console_actions.m_submit_line.emplace(typed_text);
         m_input_buffer[0] = '\0';
         m_completion = {};
         m_selected_candidate_index = 0u;
         m_completion_dismissed = false;
+        m_candidate_selected_by_key = false;
         m_focus_input_next = true;
     }
 }
@@ -415,6 +437,8 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
             } else {
                 m_selected_candidate_index = (m_selected_candidate_index + 1u) % candidates.size();
             }
+            m_scroll_candidate_into_view = true;
+            m_candidate_selected_by_key = true;
             return 0;
         }
         con::EditAction action = con::EditAction::eHistoryNext;
@@ -424,6 +448,7 @@ int ImGuiConsoleView::handleInputCallback(ImGuiInputTextCallbackData & data, con
         m_cursor_at_end = (data.CursorPos == data.BufTextLen);
         m_completion = {};
         m_selected_candidate_index = 0u;
+        m_candidate_selected_by_key = false;
     }
     return 0;
 }
@@ -433,6 +458,8 @@ void ImGuiConsoleView::refreshCompletions(con::Console & console)
     m_completion = console.queryCompletions();
     m_selected_candidate_index = 0u;
     m_completion_dismissed = false;
+    m_scroll_candidate_into_view = true;
+    m_candidate_selected_by_key = false;
 }
 
 void ImGuiConsoleView::applyCandidate(ImGuiInputTextCallbackData & data, con::Console & console, std::size_t index)
@@ -460,6 +487,20 @@ std::string_view ImGuiConsoleView::activeGhostHint(std::string_view input_text) 
         }
     }
     return m_completion.getInlineHint();
+}
+
+bool ImGuiConsoleView::shouldApplyCandidateOnEnter(std::string_view typed_text) const noexcept
+{
+    if (m_completion_dismissed) { return false; }
+    const auto candidates = m_completion.getCandidates();
+    if (candidates.empty()) { return false; }
+    const std::size_t index = std::min(m_selected_candidate_index, candidates.size() - 1u);
+    const con::CompletionCandidate & cand = candidates[index];
+    if (cand.getReplaceBegin() > cand.getReplaceEnd() or cand.getReplaceEnd() > typed_text.size()) { return false; }
+    const std::string_view typed_token = typed_text.substr(cand.getReplaceBegin(), cand.getReplaceEnd() - cand.getReplaceBegin());
+    if (m_candidate_selected_by_key) { return typed_token != cand.getInsertText(); }
+    if (typed_token.empty() or typed_token == cand.getLabel() or typed_token == cand.getInsertText()) { return false; }
+    return true;
 }
 
 } // namespace lcf::console_app::imgui_backend
