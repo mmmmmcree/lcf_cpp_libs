@@ -29,7 +29,12 @@ struct CommandHandler
     std::function<void()> m_on_pwd {};
     std::function<void()> m_on_clear {};
     std::function<void()> m_on_quit {};
-    std::function<std::string()> m_get_working_directory {};
+    std::function<void(int count)> m_on_fission {};
+    std::function<void(std::string_view direction)> m_on_split {};
+    std::function<void(std::string_view action)> m_on_tab {};
+    std::function<void(std::string_view action)> m_on_window {};
+    std::function<void()> m_on_tree {};
+    std::function<void()> m_on_close {};
 };
 
 struct CommandExecuteResult
@@ -40,8 +45,8 @@ struct CommandExecuteResult
     std::string m_message {};
 };
 
-// Layer 1 (lcf::cli only): pure slash-command grammar, validation, help formatting, and completion engine.
-// Dispatches semantic intents via CommandHandler with zero console, pty, vterm, or log dependencies.
+// Layer 1 (lcf::cli only): immutable, stateless command registry with unbound typed options
+// and per-call CommandContext routing. Zero console, pty, vterm, or log dependencies.
 class CommandEngine
 {
 public:
@@ -49,29 +54,18 @@ public:
     CommandEngine(const CommandEngine &) = delete;
     CommandEngine & operator=(const CommandEngine &) = delete;
 
-    void init(CommandHandler handler);
-    CommandExecuteResult executeCommand(std::string_view line);
-    lcf::cli::CompletionResult complete(std::string_view input, std::size_t cursor_byte_offset) const;
+    void init();
+    CommandExecuteResult executeCommand(std::string_view line, CommandHandler & handler) const;
+    lcf::cli::CompletionResult complete(
+        std::string_view input, std::size_t cursor_byte_offset, std::string_view working_directory = ".") const;
 private:
     void registerProcessCommands(lcf::cli::CommandRegistry & registry);
-    void completeDirectoryArg(std::string_view prefix, std::vector<lcf::cli::CompletionCandidate> & out) const;
+    void registerWorkspaceCommands(lcf::cli::CommandRegistry & registry);
 private:
     // Declared before m_registry so the PMR registry is destroyed before its backing arena.
-    std::array<std::byte, 24576> m_arena_storage {};
+    std::array<std::byte, 32768> m_arena_storage {};
     std::pmr::monotonic_buffer_resource m_arena {m_arena_storage.data(), m_arena_storage.size()};
     std::optional<lcf::cli::CommandRegistry> m_registry {};
-    CommandHandler m_handler {};
-    std::string m_help_target {};
-    std::string m_log_level {};
-    std::string m_log_message {};
-    std::string m_stream_text {};
-    std::string m_shell_command {};
-    std::string m_attach_program {};
-    std::string m_attach_args {};
-    std::string m_cd_target {};
-    int m_progress_steps = 20;
-    int m_progress_delay_ms = 60;
-    bool m_quit_requested = false;
 };
 
 } // namespace lcf::console_app

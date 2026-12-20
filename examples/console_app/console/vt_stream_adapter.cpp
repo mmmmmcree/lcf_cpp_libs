@@ -65,37 +65,36 @@ void VtStreamAdapter::flushOutputBuffer()
 
 void VtStreamAdapter::handleGroundChar(char ch)
 {
-    if (ch == '\x1B') { m_mode = Mode::eEscape; return; }
-    if (ch == '\n') {
-        m_output_buffer.push_back('\n');
-        ++m_last_row;
-        return;
+    switch (ch) {
+        case '\x1B': { m_mode = Mode::eEscape; } break;
+        case '\n': {
+            m_output_buffer.push_back('\n');
+            ++m_last_row;
+        } break;
+        case '\r':
+        case '\t': { m_output_buffer.push_back(ch); } break;
+        default: {
+            if (static_cast<unsigned char>(ch) < 0x20u) { return; }
+            if (ch != ' ') { m_seen_visible_output = true; }
+            m_output_buffer.push_back(ch);
+        } break;
     }
-    if (ch == '\r' or ch == '\t') {
-        m_output_buffer.push_back(ch);
-        return;
-    }
-    if (static_cast<unsigned char>(ch) < 0x20u) { return; }
-    if (ch != ' ') { m_seen_visible_output = true; }
-    m_output_buffer.push_back(ch);
 }
 
 void VtStreamAdapter::handleEscapeChar(char ch)
 {
-    if (ch == '[') {
-        m_mode = Mode::eCsi;
-        m_csi_raw.assign("\x1B[");
-        m_csi_params.fill(0u);
-        m_csi_param_count = 0u;
-        m_csi_has_digit = false;
-        m_csi_is_private = false;
-        return;
+    switch (ch) {
+        case '[': {
+            m_mode = Mode::eCsi;
+            m_csi_raw.assign("\x1B[");
+            m_csi_params.fill(0u);
+            m_csi_param_count = 0u;
+            m_csi_has_digit = false;
+            m_csi_is_private = false;
+        } break;
+        case ']': { m_mode = Mode::eOsc; } break;
+        default: { m_mode = Mode::eGround; } break;
     }
-    if (ch == ']') {
-        m_mode = Mode::eOsc;
-        return;
-    }
-    m_mode = Mode::eGround;
 }
 
 void VtStreamAdapter::handleCsiChar(char ch)
@@ -110,20 +109,23 @@ void VtStreamAdapter::handleCsiChar(char ch)
         }
         return;
     }
-    if (ch == ';' or ch == ':') {
-        if (m_csi_param_count + 1u < m_csi_params.size()) { ++m_csi_param_count; }
-        m_csi_has_digit = true;
-        return;
+    switch (ch) {
+        case ';':
+        case ':': {
+            if (m_csi_param_count + 1u < m_csi_params.size()) { ++m_csi_param_count; }
+            m_csi_has_digit = true;
+        } break;
+        case '?':
+        case '>':
+        case '<':
+        case '=': { m_csi_is_private = true; } break;
+        default: {
+            if (not is_csi_final(ch)) { return; }
+            if (m_csi_has_digit and m_csi_param_count < m_csi_params.size()) { ++m_csi_param_count; }
+            this->finishCsi(ch);
+            m_mode = Mode::eGround;
+        } break;
     }
-    if (ch == '?' or ch == '>' or ch == '<' or ch == '=') {
-        m_csi_is_private = true;
-        return;
-    }
-    if (not is_csi_final(ch)) { return; }
-
-    if (m_csi_has_digit and m_csi_param_count < m_csi_params.size()) { ++m_csi_param_count; }
-    this->finishCsi(ch);
-    m_mode = Mode::eGround;
 }
 
 void VtStreamAdapter::finishCsi(char final_byte)

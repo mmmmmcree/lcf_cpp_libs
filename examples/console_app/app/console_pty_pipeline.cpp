@@ -30,7 +30,11 @@ std::string build_session_prompt(std::string_view label, bool attached_repl)
 
 } // namespace
 
-bool ConsolePtyPipeline::init(con::Console & console, WorkspaceState & workspace, pty::utils::AnyWakeableRef ui_wake_target)
+bool ConsolePtyPipeline::init(
+    PtyPollerHost & poller_host,
+    con::Console & console,
+    WorkspaceState & workspace,
+    pty::utils::AnyWakeableRef ui_wake_target)
 {
     m_console_p = &console;
     m_workspace_p = &workspace;
@@ -86,7 +90,7 @@ bool ConsolePtyPipeline::init(con::Console & console, WorkspaceState & workspace
         },
     };
 
-    const auto result = m_pty.init(std::move(options), std::move(callbacks));
+    const auto result = m_pty.init(poller_host, std::move(options), std::move(callbacks));
     if (not result) {
         log::error("make_pseudo_terminal failed: {}", result.error().message());
         return false;

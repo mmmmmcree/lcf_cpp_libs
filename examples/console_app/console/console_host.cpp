@@ -10,7 +10,8 @@ std::expected<void, std::error_code> ConsoleHost::init(const ConsoleHostOptions 
 {
     this->shutdown();
 
-    con::ConsoleOptions console_options;
+    con::ConsoleOptions console_options {};
+    if (options.m_compact) { console_options = con::ConsoleOptions::make_compact(); }
     if (options.m_redirect_streams != con::StandardStreamFlags::eNone) {
         console_options.addRedirectStreams(options.m_redirect_streams);
     }
@@ -28,7 +29,7 @@ std::expected<void, std::error_code> ConsoleHost::init(const ConsoleHostOptions 
     if (not expected_console) { return std::unexpected(expected_console.error()); }
     m_console = std::move(*expected_console);
 
-    if (options.m_start_io_thread) {
+    if (options.m_start_io_thread and options.m_redirect_streams != con::StandardStreamFlags::eNone) {
         m_io_thread = std::thread([this] {
             while (not m_console.isStopRequested()) {
                 m_console.drainReadyIo();

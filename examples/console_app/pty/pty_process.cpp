@@ -1,51 +1,16 @@
 #include "pty/pty_process.h"
 
+#include "pty/pty_poller_host.h"
+
 #include <pty/error.h>
 
-#include <cstdlib>
-#include <filesystem>
 #include <utility>
-
-#if defined(_WIN32)
-    #include <windows.h>
-#endif
 
 namespace lcf::console_app {
 
-namespace fs = std::filesystem;
 namespace pty = lcf::pty;
 
-pty::SpawnOptions make_default_shell_options(std::string_view working_directory, std::string & label_out)
-{
-    pty::SpawnOptions options;
-    if (not working_directory.empty()) { options.setWorkingDirectory(working_directory); }
-    options.setEnvironment("TERM", "xterm-256color");
-    options.setEnvironment("COLORTERM", "truecolor");
-#if defined(_WIN32)
-    if (SearchPathW(nullptr, L"pwsh.exe", nullptr, 0u, nullptr, nullptr) != 0u) {
-        label_out = "pwsh";
-        options.setProgram("pwsh.exe").addArg("-NoLogo");
-        return options;
-    }
-    if (SearchPathW(nullptr, L"powershell.exe", nullptr, 0u, nullptr, nullptr) != 0u) {
-        label_out = "powershell";
-        options.setProgram("powershell.exe").addArg("-NoLogo");
-        return options;
-    }
-    label_out = "cmd";
-    options.setProgram("cmd.exe").addArg("/d").addArg("/k");
-    return options;
-#else
-    const char * shell = std::getenv("SHELL");
-    std::string_view prog = "/bin/bash";
-    if (shell != nullptr and *shell != '\0') { prog = shell; }
-    label_out = fs::path {prog}.filename().string();
-    options.setProgram(prog);
-    return options;
-#endif
-}
-
-std::expected<void, std::error_code> PtyProcess::init(PtyProcessOptions options, PtyCallbacks callbacks)
+std::expected<void, std::error_code> PtyProcess::init(PtyPollerHost & poller_host, PtyProcessOptions options, PtyCallbacks callbacks)
 {
     this->shutdown();
 
@@ -55,39 +20,61 @@ std::expected<void, std::error_code> PtyProcess::init(PtyProcessOptions options,
     m_active_pty_size = {0u, 0u};
     m_last_exit.reset();
     m_label.clear();
+    m_cached_working_directory.clear();
+    m_cached_foreground_pid.reset();
     m_started_once = false;
     m_request_in_flight = false;
     m_pending_request = std::monostate {};
     m_pending_resize.reset();
+    m_pending_settle.reset();
+    m_last_metadata_refresh = {};
+    m_metadata_refresh_deadline.reset();
+    m_has_metadata_refresh = false;
+    m_running.store(false, std::memory_order_release);
 
     pty::PseudoTerminalOptions pty_options;
     pty_options.setInitialSize(m_target_size);
     auto expected_pty = pty::make_pseudo_terminal(pty_options);
     if (not expected_pty) { return std::unexpected(expected_pty.error()); }
     m_pty = std::move(*expected_pty);
-
     m_pty.setOutputCallback([this](std::string_view chunk) { this->onPtyOutput(chunk); });
     m_pty.setExitCallback([this](pty::ExitStatus status) { this->onPtyExit(status); });
 
-    m_stopping.store(false, std::memory_order_release);
-    m_io_thread = std::thread([this] { this->ioThreadMain(); });
+    if (const std::error_code ec = poller_host.registerEndpoint(*this)) {
+        m_pty = {};
+        m_callbacks = {};
+        return std::unexpected(ec);
+    }
+    m_poller_host_p = &poller_host;
     return {};
 }
 
 void PtyProcess::shutdown()
 {
-    if (not m_io_thread.joinable()) { return; }
-    m_stopping.store(true, std::memory_order_release);
-    if (m_pty) { m_pty.requestStop(); }
-    m_io_thread.join();
+    if (m_poller_host_p != nullptr) {
+        m_poller_host_p->unregisterEndpoint(*this);
+        m_poller_host_p = nullptr;
+    } else if (m_pty) {
+        m_pty.close();
+    }
     m_pty = {};
     m_callbacks = {};
     m_options.m_wake_target.reset();
+    m_pending_settle.reset();
+    m_last_metadata_refresh = {};
+    m_metadata_refresh_deadline.reset();
+    m_has_metadata_refresh = false;
+    {
+        std::scoped_lock lock {m_mutex};
+        m_cached_working_directory.clear();
+        m_cached_foreground_pid.reset();
+    }
+    m_running.store(false, std::memory_order_release);
 }
 
 bool PtyProcess::spawn(pty::SpawnOptions options, std::string label, std::uint64_t spawn_tag)
 {
-    if (not m_io_thread.joinable()) { return false; }
+    if (m_poller_host_p == nullptr) { return false; }
     {
         std::scoped_lock lock {m_mutex};
         if (not m_options.m_restart_if_running
@@ -98,13 +85,13 @@ bool PtyProcess::spawn(pty::SpawnOptions options, std::string label, std::uint64
         m_started_once = true;
         m_pending_request = SpawnRequest {.m_options = std::move(options), .m_label = std::move(label), .m_tag = spawn_tag};
     }
-    m_pty.wake();
+    m_poller_host_p->wake();
     return true;
 }
 
 void PtyProcess::stop()
 {
-    if (not m_io_thread.joinable() or not this->isRunning()) { return; }
+    if (m_poller_host_p == nullptr or not this->isRunning()) { return; }
     this->postRequest(StopRequest {});
 }
 
@@ -128,12 +115,12 @@ std::error_code PtyProcess::sendSignal(pty::ControlSignal signal)
 
 void PtyProcess::resize(pty::TerminalSize size)
 {
-    if (size.isEmpty() or not m_io_thread.joinable()) { return; }
+    if (size.isEmpty() or m_poller_host_p == nullptr) { return; }
     {
         std::scoped_lock lock {m_mutex};
         m_pending_resize = size;
     }
-    m_pty.wake();
+    m_poller_host_p->wake();
 }
 
 PtyStatusSnapshot PtyProcess::getStatus() const
@@ -148,6 +135,8 @@ PtyStatusSnapshot PtyProcess::getStatus() const
         .m_running = running,
         .m_started_once = m_started_once,
         .m_label = m_label,
+        .m_working_directory = m_cached_working_directory,
+        .m_foreground_pid = m_cached_foreground_pid,
         .m_size = m_target_size,
         .m_elapsed_seconds = elapsed,
         .m_last_exit = m_last_exit,
@@ -160,6 +149,18 @@ std::optional<pty::ExitStatus> PtyProcess::getLastExitStatus() const noexcept
     return m_last_exit;
 }
 
+std::expected<std::string, std::error_code> PtyProcess::getWorkingDirectory() const
+{
+    if (not this->isRunning() or not m_pty) { return std::unexpected(std::make_error_code(std::errc::no_such_process)); }
+    return m_pty.getWorkingDirectory();
+}
+
+std::expected<std::uint64_t, std::error_code> PtyProcess::getForegroundProcessId() const
+{
+    if (not this->isRunning() or not m_pty) { return std::unexpected(std::make_error_code(std::errc::no_such_process)); }
+    return m_pty.getForegroundProcessId();
+}
+
 bool PtyProcess::waitForIdle(std::chrono::milliseconds timeout)
 {
     std::unique_lock lock {m_mutex};
@@ -167,19 +168,6 @@ bool PtyProcess::waitForIdle(std::chrono::milliseconds timeout)
         return not m_running.load(std::memory_order_acquire) and not m_request_in_flight
             and std::holds_alternative<std::monostate>(m_pending_request);
     });
-}
-
-void PtyProcess::ioThreadMain()
-{
-    while (not m_stopping.load(std::memory_order_acquire)) {
-        this->processPendingRequest();
-        this->processPendingResize();
-        m_pty.drainReadyIo();
-        this->flushOutputBatchEnd();
-        if (m_stopping.load(std::memory_order_acquire)) { break; }
-        if (m_pty.canWait()) { (void)m_pty.wait(); }
-    }
-    m_pty.close();
 }
 
 void PtyProcess::processPendingRequest()
@@ -214,11 +202,126 @@ void PtyProcess::processPendingResize()
     if (pending.has_value()) { this->executeResize(*pending); }
 }
 
+void PtyProcess::drainOutputOnIoThread()
+{
+    bool drained = false;
+    if (m_pty) { drained = m_pty.drainReadyIo(); }
+    if (not m_pending_settle.has_value()) {
+        this->flushOutputBatchEnd();
+    }
+    if (drained and m_options.m_track_process_metadata and m_running.load(std::memory_order_acquire)) {
+        this->scheduleMetadataRefreshOnIoThread(pty::PseudoTerminal::clock_t::now(), std::chrono::milliseconds(150));
+    }
+}
+
+void PtyProcess::checkTimersOnIoThread(pty::PseudoTerminal::clock_t::time_point now)
+{
+    if (m_pending_settle.has_value() and now >= m_pending_settle->m_deadline) {
+        this->settlePendingResizeOnIoThread();
+    }
+    this->checkMetadataRefreshOnIoThread(now);
+}
+
+std::optional<pty::PseudoTerminal::clock_t::time_point> PtyProcess::getNextDeadlineOnIoThread() const noexcept
+{
+    std::optional<pty::PseudoTerminal::clock_t::time_point> next {};
+    if (m_pending_settle.has_value()) { next = m_pending_settle->m_deadline; }
+    if (m_metadata_refresh_deadline.has_value()) {
+        if (not next.has_value() or *m_metadata_refresh_deadline < *next) {
+            next = *m_metadata_refresh_deadline;
+        }
+    }
+    return next;
+}
+
+void PtyProcess::settlePendingResizeOnIoThread()
+{
+    if (not m_pending_settle.has_value()) { return; }
+    const pty::TerminalSize settled_size = m_pending_settle->m_size;
+    m_pending_settle.reset();
+    const bool running = m_running.load(std::memory_order_acquire);
+    if (m_callbacks.m_on_resize_settled) { m_callbacks.m_on_resize_settled(settled_size, running); }
+    {
+        std::scoped_lock lock {m_mutex};
+        m_target_size = settled_size;
+        if (running) { m_active_pty_size = settled_size; }
+    }
+    this->notifyWakeTarget();
+}
+
+void PtyProcess::scheduleMetadataRefreshOnIoThread(pty::PseudoTerminal::clock_t::time_point now, std::chrono::milliseconds delay) noexcept
+{
+    if (not m_options.m_track_process_metadata or m_metadata_refresh_deadline.has_value()) { return; }
+    constexpr auto k_min_interval = std::chrono::milliseconds(750);
+    auto target = now + delay;
+    if (m_has_metadata_refresh) {
+        const auto earliest = m_last_metadata_refresh + k_min_interval;
+        if (earliest > target) { target = earliest; }
+    }
+    m_metadata_refresh_deadline = target;
+}
+
+void PtyProcess::checkMetadataRefreshOnIoThread(pty::PseudoTerminal::clock_t::time_point now)
+{
+    if (not m_options.m_track_process_metadata or not m_metadata_refresh_deadline.has_value() or now < *m_metadata_refresh_deadline) {
+        return;
+    }
+    if (m_pending_settle.has_value()) {
+        m_metadata_refresh_deadline = m_pending_settle->m_deadline + std::chrono::milliseconds(20);
+        return;
+    }
+    m_metadata_refresh_deadline.reset();
+    m_last_metadata_refresh = now;
+    m_has_metadata_refresh = true;
+    if (not m_running.load(std::memory_order_acquire) or not m_pty) { return; }
+
+    std::optional<std::uint64_t> next_pid {};
+    if (const auto pid = m_pty.getForegroundProcessId()) { next_pid = *pid; }
+    std::string next_cwd {};
+    if (const auto cwd = m_pty.getWorkingDirectory()) { next_cwd = *cwd; }
+
+    bool changed = false;
+    {
+        std::scoped_lock lock {m_mutex};
+        if (m_cached_foreground_pid != next_pid) {
+            m_cached_foreground_pid = next_pid;
+            changed = true;
+        }
+        if (not next_cwd.empty() and m_cached_working_directory != next_cwd) {
+            m_cached_working_directory = std::move(next_cwd);
+            changed = true;
+        }
+    }
+    if (changed) { this->notifyWakeTarget(); }
+}
+
+void PtyProcess::closeOnOwnerFallback() noexcept
+{
+    m_pending_settle.reset();
+    m_last_metadata_refresh = {};
+    m_metadata_refresh_deadline.reset();
+    m_has_metadata_refresh = false;
+    if (m_pty) { m_pty.close(); }
+    {
+        std::scoped_lock lock {m_mutex};
+        m_active_pty_size = {0u, 0u};
+        m_cached_working_directory.clear();
+        m_cached_foreground_pid.reset();
+        m_pending_request = std::monostate {};
+        m_request_in_flight = false;
+        m_running.store(false, std::memory_order_release);
+    }
+    m_idle_cv.notify_all();
+}
+
 void PtyProcess::executeSpawn(SpawnRequest request)
 {
     if (m_running.load(std::memory_order_acquire)) {
         if (not m_options.m_restart_if_running) { return; }
         m_pty.close();
+        m_pending_settle.reset();
+        m_metadata_refresh_deadline.reset();
+        m_has_metadata_refresh = false;
     }
 
     pty::TerminalSize spawn_size {};
@@ -227,6 +330,8 @@ void PtyProcess::executeSpawn(SpawnRequest request)
         if (const auto queued_resize = std::exchange(m_pending_resize, std::nullopt)) { m_target_size = *queued_resize; }
         spawn_size = m_target_size;
         m_active_pty_size = {0u, 0u};
+        m_cached_working_directory.clear();
+        m_cached_foreground_pid.reset();
         m_last_exit.reset();
         m_started_once = true;
     }
@@ -254,6 +359,10 @@ void PtyProcess::executeSpawn(SpawnRequest request)
     }
 
     if (m_callbacks.m_on_started) { m_callbacks.m_on_started(request.m_label, spawn_size, request.m_tag); }
+    m_last_metadata_refresh = {};
+    m_metadata_refresh_deadline.reset();
+    m_has_metadata_refresh = false;
+    this->scheduleMetadataRefreshOnIoThread(pty::PseudoTerminal::clock_t::now(), std::chrono::milliseconds(50));
     if (queued_resize.has_value() and *queued_resize != spawn_size) {
         this->executeResize(*queued_resize);
         return;
@@ -264,12 +373,17 @@ void PtyProcess::executeSpawn(SpawnRequest request)
 void PtyProcess::executeStop()
 {
     if (not m_running.load(std::memory_order_acquire)) { return; }
+    m_pending_settle.reset();
+    m_metadata_refresh_deadline.reset();
+    m_has_metadata_refresh = false;
     m_pty.close();
     std::string label;
     {
         std::scoped_lock lock {m_mutex};
         label = m_label;
         m_active_pty_size = {0u, 0u};
+        m_cached_working_directory.clear();
+        m_cached_foreground_pid.reset();
         m_running.store(false, std::memory_order_release);
     }
     if (m_callbacks.m_on_stopped) { m_callbacks.m_on_stopped(label); }
@@ -280,9 +394,16 @@ void PtyProcess::executeStop()
 void PtyProcess::executeResize(pty::TerminalSize size)
 {
     if (size.isEmpty()) { return; }
-    this->flushOutputBatchEnd();
+    if (m_pending_settle.has_value()) {
+        if (m_pending_settle->m_size == size) { return; }
+        this->settlePendingResizeOnIoThread();
+    } else {
+        if (m_pty) { (void)m_pty.drainReadyIo(); }
+        this->flushOutputBatchEnd();
+    }
 
     if (not m_running.load(std::memory_order_acquire)) {
+        m_pending_settle.reset();
         {
             std::scoped_lock lock {m_mutex};
             if (m_target_size == size) { return; }
@@ -293,16 +414,21 @@ void PtyProcess::executeResize(pty::TerminalSize size)
         return;
     }
 
-    {
+    if (not m_pending_settle.has_value()) {
         std::scoped_lock lock {m_mutex};
         if (m_active_pty_size == size and m_target_size == size) { return; }
     }
-    if (m_pty.resize(size)) { return; }
+    if (m_pty.resize(size)) {
+        m_pending_settle.reset();
+        return;
+    }
 
     if (m_options.m_resize_settle_delay.count() > 0) {
-        const auto settle_deadline = pty::PseudoTerminal::clock_t::now() + m_options.m_resize_settle_delay;
-        if (m_pty.canWait()) { (void)m_pty.waitUntil(settle_deadline); }
-        m_pty.drainReadyIo();
+        m_pending_settle = PendingSettle {
+            .m_size = size,
+            .m_deadline = pty::PseudoTerminal::clock_t::now() + m_options.m_resize_settle_delay,
+        };
+        return;
     }
     if (m_callbacks.m_on_resize_settled) { m_callbacks.m_on_resize_settled(size, true); }
     {
@@ -325,7 +451,14 @@ void PtyProcess::onPtyOutput(std::string_view raw_chunk)
 
 void PtyProcess::onPtyExit(pty::ExitStatus status)
 {
-    this->flushOutputBatchEnd();
+    if (m_pending_settle.has_value()) {
+        this->settlePendingResizeOnIoThread();
+    } else {
+        this->flushOutputBatchEnd();
+    }
+    m_pending_settle.reset();
+    m_metadata_refresh_deadline.reset();
+    m_has_metadata_refresh = false;
     double elapsed = 0.0;
     std::string label;
     {
@@ -334,6 +467,8 @@ void PtyProcess::onPtyExit(pty::ExitStatus status)
         label = m_label;
         m_last_exit = status;
         m_active_pty_size = {0u, 0u};
+        m_cached_working_directory.clear();
+        m_cached_foreground_pid.reset();
         m_running.store(false, std::memory_order_release);
     }
     if (m_callbacks.m_on_exit) { m_callbacks.m_on_exit(label, status, elapsed); }
@@ -347,7 +482,7 @@ void PtyProcess::postRequest(PendingRequest request)
         std::scoped_lock lock {m_mutex};
         m_pending_request = std::move(request);
     }
-    m_pty.wake();
+    if (m_poller_host_p != nullptr) { m_poller_host_p->wake(); }
 }
 
 void PtyProcess::notifyWakeTarget() const noexcept

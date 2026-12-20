@@ -12,6 +12,8 @@
 
 namespace lcf::console_app {
 
+class PtyPollerHost;
+
 // Layer 2 Pipeline B (2D): PtyProcess <-> TerminalEmulator (lcf::vterm).
 // Directly couples raw PTY bytes with 2D VT state, replies, resize settle, and encoded input.
 class TerminalPipeline
@@ -23,17 +25,20 @@ public:
     TerminalPipeline & operator=(const TerminalPipeline &) = delete;
 public:
     bool init(
+        PtyPollerHost & poller_host,
         WorkspaceState & workspace,
         lcf::vterm::utils::AnyWakeableRef screen_wake_target,
         lcf::pty::utils::AnyWakeableRef pty_wake_target);
     void shutdown();
 
-    void startDefaultShell();
-    void startShellCommand(std::string_view command_line, std::string_view label = {});
+    void setInitialWorkingDirectory(std::string_view cwd);
+    void startDefaultShell(std::string_view cwd_override = {});
+    void startShellCommand(std::string_view command_line, std::string_view label = {}, std::string_view cwd_override = {});
     void stop();
     void clearScreen();
     void applyInputActions(const TerminalInputActions & actions);
 
+    std::string resolveWorkingDirectory(std::string_view cwd_override = {}) const;
     const TerminalEmulator & getEmulator() const noexcept { return m_emulator; }
     TerminalStatus getViewStatus() const;
     bool waitForIdle(std::chrono::milliseconds timeout) { return m_pty.waitForIdle(timeout); }
@@ -48,6 +53,7 @@ private:
     WorkspaceState * m_workspace_p = nullptr;
     TerminalEmulator m_emulator {};
     PtyProcess m_pty {};
+    std::string m_initial_cwd {};
     std::pmr::string m_output_batch {};
 };
 

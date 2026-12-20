@@ -17,20 +17,27 @@ namespace lcf::console_app::imgui_backend {
 class ImGuiTerminalView
 {
 public:
-    void draw(const TerminalEmulator & emulator, const TerminalStatus & status, bool is_detached, UiActions & actions);
+    void draw(
+        const TerminalPaneView & pane, TerminalTabId tab_id,
+        bool is_active_pane, bool can_close_pane, bool is_detached,
+        TerminalInputActions & pane_actions, UiActions & actions);
     void clearFocus(TerminalInputActions & terminal_actions);
     void requestFocus() noexcept { m_focus_canvas_next = true; }
     bool wantsKeyboard() const noexcept { return m_focused; }
 private:
-    void drawToolbar(const TerminalStatus & status, bool is_detached, UiActions & actions);
+    void drawToolbar(
+        TerminalPaneId pane_id, TerminalTabId tab_id,
+        const TerminalStatus & status, bool can_close_pane, bool is_detached,
+        TerminalInputActions & pane_actions, UiActions & actions);
     void syncScreen(
         const TerminalEmulator & emulator, const TerminalStatus & status,
         float avail_w, float avail_h, float cell_w, float cell_h, TerminalInputActions & terminal_actions);
     void drawGrid(float origin_x, float origin_y, float cell_w, float cell_h) const;
     void drawCursor(float origin_x, float origin_y, float cell_w, float cell_h) const;
     void handleMouse(
-        TerminalInputActions & terminal_actions, float origin_x, float origin_y,
-        float cell_w, float cell_h, bool canvas_hovered);
+        TerminalInputActions & terminal_actions, UiActions & actions,
+        TerminalTabId tab_id, TerminalPaneId pane_id,
+        float origin_x, float origin_y, float cell_w, float cell_h, bool canvas_hovered);
     void handleKeyboard(TerminalInputActions & terminal_actions);
     void copySelectionToClipboard();
     void pasteFromClipboard(TerminalInputActions & terminal_actions);

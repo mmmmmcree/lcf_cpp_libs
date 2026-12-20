@@ -16,6 +16,8 @@
 
 namespace lcf::console_app {
 
+class PtyPollerHost;
+
 // Layer 2 Pipeline A (1D): PtyProcess -> VtStreamAdapter -> lcf::console::Console.
 // Keeps PTY transport (pty/) and 1D console/log semantics decoupled.
 class ConsolePtyPipeline
@@ -26,7 +28,11 @@ public:
     ConsolePtyPipeline(const ConsolePtyPipeline &) = delete;
     ConsolePtyPipeline & operator=(const ConsolePtyPipeline &) = delete;
 public:
-    bool init(lcf::console::Console & console, WorkspaceState & workspace, lcf::pty::utils::AnyWakeableRef ui_wake_target);
+    bool init(
+        PtyPollerHost & poller_host,
+        lcf::console::Console & console,
+        WorkspaceState & workspace,
+        lcf::pty::utils::AnyWakeableRef ui_wake_target);
     void shutdown();
 
     void runShellCommand(std::string_view command_line);

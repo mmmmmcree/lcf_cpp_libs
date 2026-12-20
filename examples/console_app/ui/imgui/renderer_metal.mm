@@ -69,8 +69,9 @@ public:
         return true;
     }
 
-    void endFrame() override
+    void endFrame(bool vsync) override
     {
+        (void)vsync;
         if (not m_drawable or not m_pass_desc or not m_imgui_ctx) { return; }
         ImGui::SetCurrentContext(m_imgui_ctx);
         ImGui::Render();

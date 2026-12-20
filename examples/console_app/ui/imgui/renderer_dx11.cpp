@@ -102,7 +102,7 @@ public:
         return true;
     }
 
-    void endFrame() override
+    void endFrame(bool vsync) override
     {
         if (not m_rtv_uh or not m_imgui_context_p) { return; }
         ImGui::SetCurrentContext(m_imgui_context_p);
@@ -111,7 +111,9 @@ public:
         m_context_uh->OMSetRenderTargets(1, &rtv, nullptr);
         m_context_uh->ClearRenderTargetView(rtv, m_clear_color);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        (void)m_swapchain_uh->Present(1, 0);
+        UINT sync_interval = 0u;
+        if (vsync) { sync_interval = 1u; }
+        (void)m_swapchain_uh->Present(sync_interval, 0u);
     }
 private:
     bool createRenderTarget()

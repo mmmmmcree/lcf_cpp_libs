@@ -195,12 +195,16 @@ void draw_row_backgrounds(
     const std::size_t cols = row_cells.size();
     std::size_t col = 0u;
     while (col < cols) {
-        const ResolvedCellColors colors = resolve_cell_colors(row_cells[col].getStyle());
+        const vt::TextStyle style = row_cells[col].getStyle();
+        if (not style.isInverse() and style.getBackground().isDefault()) { ++col; continue; }
+        const ResolvedCellColors colors = resolve_cell_colors(style);
         if (not colors.m_has_custom_bg) { ++col; continue; }
 
         std::size_t run_end = col + 1u;
         while (run_end < cols) {
-            const ResolvedCellColors next = resolve_cell_colors(row_cells[run_end].getStyle());
+            const vt::TextStyle next_style = row_cells[run_end].getStyle();
+            if (not next_style.isInverse() and next_style.getBackground().isDefault()) { break; }
+            const ResolvedCellColors next = resolve_cell_colors(next_style);
             if (not next.m_has_custom_bg or next.m_bg != colors.m_bg) { break; }
             ++run_end;
         }
@@ -233,19 +237,56 @@ void draw_row_glyphs(
     ImDrawList * draw_list, ImFont * font, float font_size, std::span<const vt::Cell> row_cells,
     float origin_x, float row_y, float cell_w, float cell_h) noexcept
 {
-    for (std::size_t col = 0u; col < row_cells.size(); ++col) {
+    float glyph_scale = 1.0f;
+    if (font != nullptr and font->FontSize > 0.0f) { glyph_scale = font_size / font->FontSize; }
+    std::array<char, 256> ascii_buf {};
+
+    std::size_t col = 0u;
+    while (col < row_cells.size()) {
         const vt::Cell & cell = row_cells[col];
-        if (cell.isWideTrail()) { continue; }
+        if (cell.isWideTrail()) { ++col; continue; }
         const vt::TextStyle style = cell.getStyle();
-        if (style.isHidden()) { continue; }
+        if (style.isHidden()) { ++col; continue; }
+
+        const char32_t cp = cell.getCodepoint();
+        const bool is_blank = (cp == U' ' or cp == 0u);
+        const bool is_decorated = style.isUnderlined() or style.isStrikethrough();
+        if (is_blank and not is_decorated) { ++col; continue; }
 
         const ResolvedCellColors colors = resolve_cell_colors(style);
         const float x = origin_x + static_cast<float>(col) * cell_w;
+
+        if (font != nullptr and not cell.isWideLead() and not is_decorated and cp >= 0x21u and cp <= 0x7Eu
+            and std::abs(font->GetCharAdvance(static_cast<ImWchar>(cp)) * glyph_scale - cell_w) <= 1e-3f) {
+            std::size_t run_len = 0u;
+            std::size_t trimmed_len = 0u;
+            std::size_t next_col = col;
+            while (next_col < row_cells.size() and run_len < ascii_buf.size()) {
+                const vt::Cell & cur = row_cells[next_col];
+                if (cur.isWideTrail() or cur.isWideLead() or cur.getStyle() != style) { break; }
+                const char32_t cur_cp = cur.getCodepoint();
+                if (cur_cp < 0x20u or cur_cp > 0x7Eu) { break; }
+                if (std::abs(font->GetCharAdvance(static_cast<ImWchar>(cur_cp)) * glyph_scale - cell_w) > 1e-3f) { break; }
+                ascii_buf[run_len++] = static_cast<char>(cur_cp);
+                if (cur_cp != U' ') { trimmed_len = run_len; }
+                ++next_col;
+            }
+            if (trimmed_len > 0u) {
+                const char * text_begin = ascii_buf.data();
+                const char * text_end = ascii_buf.data() + trimmed_len;
+                draw_list->AddText(font, font_size, ImVec2(x, row_y), colors.m_fg, text_begin, text_end);
+                if (style.isBold()) {
+                    draw_list->AddText(font, font_size, ImVec2(x + 0.5f, row_y), colors.m_fg, text_begin, text_end);
+                }
+            }
+            col = next_col;
+            continue;
+        }
+
         float span_w = cell_w;
         if (cell.isWideLead()) { span_w = 2.0f * cell_w; }
-        const char32_t cp = cell.getCodepoint();
 
-        if (cp != U' ' and cp != 0u) {
+        if (not is_blank) {
             const Utf8Glyph utf8 = encode_codepoint_utf8(cp);
             draw_list->AddText(font, font_size, ImVec2(x, row_y), colors.m_fg, utf8.m_bytes.data(), utf8.m_bytes.data() + utf8.m_length);
             if (style.isBold() and not is_box_or_block_glyph(cp)) {
@@ -262,14 +303,27 @@ void draw_row_glyphs(
             const float y = row_y + cell_h * 0.5f;
             draw_list->AddLine(ImVec2(x, y), ImVec2(x + span_w, y), colors.m_fg, 1.0f);
         }
+        ++col;
     }
 }
 
 } // namespace
 
-void ImGuiTerminalView::draw(const TerminalEmulator & emulator, const TerminalStatus & status, bool is_detached, UiActions & actions)
+void ImGuiTerminalView::draw(
+    const TerminalPaneView & pane, TerminalTabId tab_id,
+    bool is_active_pane, bool can_close_pane, bool is_detached,
+    TerminalInputActions & pane_actions, UiActions & actions)
 {
-    this->drawToolbar(status, is_detached, actions);
+    if (pane.m_emulator_p == nullptr) { return; }
+    const TerminalEmulator & emulator = *pane.m_emulator_p;
+    const TerminalStatus & status = pane.m_status;
+
+    ImGui::PushID(static_cast<int>(pane.m_id));
+    if (not is_active_pane and m_focused) {
+        this->clearFocus(pane_actions);
+    }
+
+    this->drawToolbar(pane.m_id, tab_id, status, can_close_pane, is_detached, pane_actions, actions);
     ImGui::Separator();
 
     const float cell_w = std::max(6.0f, ImGui::CalcTextSize("M").x);
@@ -288,21 +342,23 @@ void ImGuiTerminalView::draw(const TerminalEmulator & emulator, const TerminalSt
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const ImVec2 canvas_max {canvas_min.x + std::max(1.0f, avail.x), canvas_min.y + std::max(1.0f, avail.y)};
 
-        this->syncScreen(emulator, status, avail.x, avail.y, cell_w, cell_h, actions.m_terminal);
+        this->syncScreen(emulator, status, avail.x, avail.y, cell_w, cell_h, pane_actions);
         if (not status.m_started_once) {
-            actions.m_terminal.m_start_default_shell = true;
+            pane_actions.m_start_default_shell = true;
             m_focus_canvas_next = true;
         }
 
         const bool canvas_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-        this->handleMouse(actions.m_terminal, canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h, canvas_hovered);
-        if (m_focus_canvas_next) {
+        this->handleMouse(
+            pane_actions, actions, tab_id, pane.m_id,
+            canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h, canvas_hovered);
+        if (m_focus_canvas_next and is_active_pane) {
             m_focus_canvas_next = false;
-            this->setFocused(actions.m_terminal, true);
+            this->setFocused(pane_actions, true);
         }
-        if (m_focused) {
+        if (m_focused and is_active_pane) {
             ImGui::SetNextFrameWantCaptureKeyboard(true);
-            this->handleKeyboard(actions.m_terminal);
+            this->handleKeyboard(pane_actions);
         }
 
         ImDrawList * draw_list = ImGui::GetWindowDrawList();
@@ -312,10 +368,11 @@ void ImGuiTerminalView::draw(const TerminalEmulator & emulator, const TerminalSt
         this->drawCursor(canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h);
         draw_list->PopClipRect();
         ImU32 border_col = k_border_unfocused_col32;
-        if (m_focused) { border_col = k_border_focused_col32; }
+        if (m_focused and is_active_pane) { border_col = k_border_focused_col32; }
         draw_list->AddRect(canvas_min, canvas_max, border_col, 2.0f, 0, 1.0f);
     }
     ImGui::EndChild();
+    ImGui::PopID();
 }
 
 void ImGuiTerminalView::clearFocus(TerminalInputActions & terminal_actions)
@@ -324,44 +381,73 @@ void ImGuiTerminalView::clearFocus(TerminalInputActions & terminal_actions)
     m_selecting = false;
 }
 
-void ImGuiTerminalView::drawToolbar(const TerminalStatus & status, bool is_detached, UiActions & actions)
+void ImGuiTerminalView::drawToolbar(
+    TerminalPaneId pane_id, TerminalTabId tab_id,
+    const TerminalStatus & status, bool can_close_pane, bool is_detached,
+    TerminalInputActions & pane_actions, UiActions & actions)
 {
     if (ImGui::Button("Shell")) {
-        actions.m_terminal.m_start_default_shell = true;
+        pane_actions.m_start_default_shell = true;
         m_scroll_offset = 0u;
         this->clearSelection();
         m_focus_canvas_next = true;
+        actions.m_focus_pane = FocusPaneRequest {.m_tab_id = tab_id, .m_pane_id = pane_id};
     }
     ImGui::SameLine();
     if (status.m_running) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
-        if (ImGui::Button("Stop")) { actions.m_terminal.m_stop = true; }
+        if (ImGui::Button("Stop")) { pane_actions.m_stop = true; }
         ImGui::PopStyleColor();
         ImGui::SameLine();
     }
     if (ImGui::Button("Clear")) {
-        actions.m_terminal.m_clear_screen = true;
+        pane_actions.m_clear_screen = true;
         m_scroll_offset = 0u;
         this->clearSelection();
         m_focus_canvas_next = true;
+        actions.m_focus_pane = FocusPaneRequest {.m_tab_id = tab_id, .m_pane_id = pane_id};
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(not this->hasSelection());
     if (ImGui::Button("Copy")) {
         this->copySelectionToClipboard();
         m_focus_canvas_next = true;
+        actions.m_focus_pane = FocusPaneRequest {.m_tab_id = tab_id, .m_pane_id = pane_id};
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Paste")) {
-        this->pasteFromClipboard(actions.m_terminal);
+        this->pasteFromClipboard(pane_actions);
         m_scroll_offset = 0u;
         m_focus_canvas_next = true;
+        actions.m_focus_pane = FocusPaneRequest {.m_tab_id = tab_id, .m_pane_id = pane_id};
     }
     ImGui::SameLine();
-    const char * detach_label = "Pop Out";
-    if (is_detached) { detach_label = "Dock"; }
-    if (ImGui::Button(detach_label)) { actions.m_toggle_detach = true; }
+    if (ImGui::Button("Split R")) {
+        actions.m_split_pane = SplitPaneRequest {
+            .m_tab_id = tab_id,
+            .m_pane_id = pane_id,
+            .m_axis = SplitAxis::eHorizontal,
+        };
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Split D")) {
+        actions.m_split_pane = SplitPaneRequest {
+            .m_tab_id = tab_id,
+            .m_pane_id = pane_id,
+            .m_axis = SplitAxis::eVertical,
+        };
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Dup Win")) {
+        actions.m_duplicate_terminal_window = true;
+    }
+    if (can_close_pane) {
+        ImGui::SameLine();
+        if (ImGui::Button("Close")) {
+            actions.m_close_pane = ClosePaneRequest {.m_tab_id = tab_id, .m_pane_id = pane_id};
+        }
+    }
     if (not is_detached) {
         ImGui::SameLine();
         if (ImGui::Button("Hide (~)")) { actions.m_close_overlay = true; }
@@ -374,6 +460,9 @@ void ImGuiTerminalView::drawToolbar(const TerminalStatus & status, bool is_detac
         std::string_view alt_suffix {};
         if (m_screen.isAlternateScreen()) { alt_suffix = "  [alt]"; }
         std::string badge = std::format("{}  {}x{}{}", label_view, status.m_size.getCols(), status.m_size.getRows(), alt_suffix);
+        if (status.m_foreground_pid.has_value()) {
+            badge.append(std::format("  pid:{}", *status.m_foreground_pid));
+        }
         if (m_pending_size.has_value() and *m_pending_size != status.m_size) {
             badge.append(std::format(" -> {}x{}", m_pending_size->getCols(), m_pending_size->getRows()));
         }
@@ -392,6 +481,13 @@ void ImGuiTerminalView::drawToolbar(const TerminalStatus & status, bool is_detac
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(0.46f, 0.78f, 0.98f, 1.0f), "[scroll +%zu]", m_scroll_offset);
     }
+    if (const std::string_view osc_cwd = m_screen.getWorkingDirectory(); not osc_cwd.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("| %.*s", static_cast<int>(osc_cwd.size()), osc_cwd.data());
+    } else if (not status.m_working_directory.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("| %s", status.m_working_directory.c_str());
+    }
     if (const std::string_view title = m_screen.getTitle(); not title.empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("| %.*s", static_cast<int>(title.size()), title.data());
@@ -404,13 +500,12 @@ void ImGuiTerminalView::syncScreen(
 {
     const vt::ScreenBufferCapacity cap = emulator.getScreenBufferCapacity();
     if (not m_screen_reserved and cap.getMaxCols() > 0u and cap.getMaxRows() > 0u) {
-        (void)m_screen.reserve(cap);
-        m_screen_reserved = true;
+        m_screen_reserved = not static_cast<bool>(m_screen.reserve(cap));
     }
 
-    const int max_cols = std::max<int>(20, cap.getMaxCols());
+    const int max_cols = std::max<int>(8, cap.getMaxCols());
     const int max_rows = std::max<int>(4, cap.getMaxRows());
-    const int cols = std::clamp(static_cast<int>(std::floor((avail_w - k_canvas_pad_x * 2.0f) / cell_w)), 20, max_cols);
+    const int cols = std::clamp(static_cast<int>(std::floor((avail_w - k_canvas_pad_x * 2.0f) / cell_w)), 8, max_cols);
     const int rows = std::clamp(static_cast<int>(std::floor((avail_h - k_canvas_pad_y * 2.0f) / cell_h)), 4, max_rows);
     const vt::TerminalSize desired {static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)};
 
@@ -513,8 +608,9 @@ void ImGuiTerminalView::drawCursor(float origin_x, float origin_y, float cell_w,
 }
 
 void ImGuiTerminalView::handleMouse(
-    TerminalInputActions & terminal_actions, float origin_x, float origin_y,
-    float cell_w, float cell_h, bool canvas_hovered)
+    TerminalInputActions & terminal_actions, UiActions & actions,
+    TerminalTabId tab_id, TerminalPaneId pane_id,
+    float origin_x, float origin_y, float cell_w, float cell_h, bool canvas_hovered)
 {
     const ImGuiIO & io = ImGui::GetIO();
     const bool any_mouse_clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left)
@@ -522,6 +618,9 @@ void ImGuiTerminalView::handleMouse(
         or ImGui::IsMouseClicked(ImGuiMouseButton_Right);
     if (any_mouse_clicked) {
         this->setFocused(terminal_actions, canvas_hovered);
+        if (canvas_hovered) {
+            actions.m_focus_pane = FocusPaneRequest {.m_tab_id = tab_id, .m_pane_id = pane_id};
+        }
     }
 
     const vt::GridPosition cell = mouse_pos_to_cell(
@@ -552,14 +651,14 @@ void ImGuiTerminalView::handleMouse(
 
     if (track_mouse) {
         m_selecting = false;
-        for (const MouseButtonPair & pair : k_mouse_buttons) {
-            if (canvas_hovered and ImGui::IsMouseClicked(pair.m_imgui_button)) {
-                m_held_mouse_button = pair.m_vt_button;
-                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::ePress, pair.m_vt_button, cell, mods});
+        for (const auto & [imgui_button, vt_button] : k_mouse_buttons) {
+            if (canvas_hovered and ImGui::IsMouseClicked(imgui_button)) {
+                m_held_mouse_button = vt_button;
+                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::ePress, vt_button, cell, mods});
             }
-            if (ImGui::IsMouseReleased(pair.m_imgui_button) and m_held_mouse_button == pair.m_vt_button) {
+            if (ImGui::IsMouseReleased(imgui_button) and m_held_mouse_button == vt_button) {
                 m_held_mouse_button = vt::MouseButton::eNone;
-                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::eRelease, pair.m_vt_button, cell, mods});
+                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::eRelease, vt_button, cell, mods});
             }
         }
         const bool want_move = m_held_mouse_button != vt::MouseButton::eNone
@@ -636,17 +735,17 @@ void ImGuiTerminalView::handleKeyboard(TerminalInputActions & terminal_actions)
     }
 
     bool sent_input = false;
-    for (const SpecialKeyMapping & mapping : k_special_key_map) {
-        if (not ImGui::IsKeyPressed(mapping.m_imgui_key, true)) { continue; }
-        terminal_actions.m_keys.push_back({mapping.m_vt_key, 0u, mods});
+    for (const auto & [imgui_key, vt_key] : k_special_key_map) {
+        if (not ImGui::IsKeyPressed(imgui_key, true)) { continue; }
+        terminal_actions.m_keys.push_back({vt_key, 0u, mods});
         sent_input = true;
     }
 
     const bool ctrl_or_alt_only = (io.KeyCtrl != io.KeyAlt);
     if (ctrl_or_alt_only) {
-        for (const ModCharMapping & mapping : k_mod_char_map) {
-            if (not ImGui::IsKeyPressed(mapping.m_imgui_key, true)) { continue; }
-            terminal_actions.m_keys.push_back({vt::KeyCode::eCharacter, mapping.m_codepoint, mods});
+        for (const auto & [imgui_key, codepoint] : k_mod_char_map) {
+            if (not ImGui::IsKeyPressed(imgui_key, true)) { continue; }
+            terminal_actions.m_keys.push_back({vt::KeyCode::eCharacter, codepoint, mods});
             sent_input = true;
         }
     }
@@ -656,8 +755,8 @@ void ImGuiTerminalView::handleKeyboard(TerminalInputActions & terminal_actions)
         utf8_batch.reserve(static_cast<std::size_t>(io.InputQueueCharacters.Size) * 3u);
         for (const ImWchar ch : io.InputQueueCharacters) {
             if (ch < 0x20u or ch == 0x7Fu) { continue; }
-            const Utf8Glyph utf8 = encode_codepoint_utf8(static_cast<char32_t>(ch));
-            utf8_batch.append(utf8.m_bytes.data(), utf8.m_length);
+            const auto [bytes, length] = encode_codepoint_utf8(static_cast<char32_t>(ch));
+            utf8_batch.append(bytes.data(), length);
         }
         if (not utf8_batch.empty()) {
             terminal_actions.m_text.append(utf8_batch);

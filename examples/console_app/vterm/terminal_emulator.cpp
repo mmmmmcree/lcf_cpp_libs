@@ -1,7 +1,6 @@
 #include "vterm/terminal_emulator.h"
 
 #include <array>
-#include <mutex>
 #include <utility>
 
 namespace lcf::console_app {
@@ -25,7 +24,7 @@ std::expected<void, std::error_code> TerminalEmulator::init(
     vt::TerminalSize initial_size, vt::TerminalSize max_size, vt::utils::AnyWakeableRef screen_wake_target)
 {
     vt::VirtualTerminalOptions options;
-    options.setSize(initial_size).setMaxSize(max_size);
+    options.setSize(initial_size).setMaxSize(max_size).setReserveMaxSize(false);
     if (screen_wake_target) { options.setWakeTarget(vt::WakeTargetKind::eScreen, screen_wake_target); }
     auto expected_vterm = vt::make_virtual_terminal(options);
     if (not expected_vterm) { return std::unexpected(expected_vterm.error()); }
@@ -35,13 +34,11 @@ std::expected<void, std::error_code> TerminalEmulator::init(
 
 void TerminalEmulator::shutdown() noexcept
 {
-    std::unique_lock gate {m_screen_gate_mutex};
     m_vterm = {};
 }
 
 void TerminalEmulator::resetForSize(vt::TerminalSize size)
 {
-    std::unique_lock gate {m_screen_gate_mutex};
     if (not m_vterm) { return; }
     m_vterm.reset();
     (void)m_vterm.resize(size);
@@ -49,7 +46,6 @@ void TerminalEmulator::resetForSize(vt::TerminalSize size)
 
 void TerminalEmulator::clearScreen()
 {
-    std::unique_lock gate {m_screen_gate_mutex};
     if (not m_vterm) { return; }
     m_vterm.clearScrollback();
     m_vterm.feed("\x1B[2J\x1B[H");
@@ -71,12 +67,8 @@ void TerminalEmulator::feed(std::string_view raw_bytes, const std::function<void
 void TerminalEmulator::resizeAndFeed(
     vt::TerminalSize size, std::string_view settled_bytes, const std::function<void(std::string_view)> & reply_sink)
 {
-    {
-        std::unique_lock gate {m_screen_gate_mutex};
-        if (not m_vterm) { return; }
-        (void)m_vterm.resize(size);
-        if (not settled_bytes.empty()) { m_vterm.feed(settled_bytes); }
-    }
+    if (not m_vterm) { return; }
+    (void)m_vterm.resizeAndFeed(size, settled_bytes);
     drain_replies(m_vterm, reply_sink);
 }
 
@@ -106,6 +98,12 @@ std::expected<void, std::error_code> TerminalEmulator::encodePaste(std::string_v
     return {};
 }
 
+std::string TerminalEmulator::copyWorkingDirectory() const
+{
+    if (not m_vterm) { return {}; }
+    return m_vterm.copyWorkingDirectory();
+}
+
 vt::ScreenBufferCapacity TerminalEmulator::getScreenBufferCapacity() const noexcept
 {
     if (not m_vterm) { return {}; }
@@ -115,7 +113,6 @@ vt::ScreenBufferCapacity TerminalEmulator::getScreenBufferCapacity() const noexc
 std::expected<vt::ReadStatus, std::error_code> TerminalEmulator::readScreen(
     vt::ScreenBuffer & target, std::size_t scroll_offset) const noexcept
 {
-    std::shared_lock gate {m_screen_gate_mutex};
     if (not m_vterm) { return vt::ReadStatus::eUnchanged; }
     return m_vterm.readScreen(target, scroll_offset);
 }

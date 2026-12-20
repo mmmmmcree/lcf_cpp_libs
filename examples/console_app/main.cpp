@@ -19,6 +19,7 @@ int main(int argc, char ** argv)
             .setDescription("Layered developer console app (lcf::console + lcf::pty + lcf::vterm + lcf::cli + lcf::log + lcf::win).")};
     cli::Command launch_root = launch_registry.getRoot();
     launch_root.addFlag("--smoke", config.m_smoke_mode, "Run headless initialization smoke check and exit");
+    launch_root.addFlag("--visible", config.m_visible_smoke, "Show GUI windows during --smoke automated UI verification");
     launch_root.addOption("--title", config.m_title, "Main window title");
     launch_root.addOption("--width", config.m_width, "Initial logical window width");
     launch_root.addOption("--height", config.m_height, "Initial logical window height");

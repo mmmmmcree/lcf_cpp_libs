@@ -166,40 +166,52 @@ float compute_description_column_x(std::span<const con::CompletionCandidate> vis
 
 } // namespace
 
-void ImGuiConsoleView::draw(con::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions)
+void ImGuiConsoleView::draw(
+    const ConsoleNodeView & node, bool is_root, bool is_detached,
+    TargetedConsoleAction & node_action, UiActions & actions)
 {
-    const con::InputState input_state = console.copyInputState();
-    std::string_view prompt = input_state.getPrompt();
-    if (prompt.empty()) { prompt = "> "; }
+    if (node.m_console_p == nullptr) { return; }
+    con::Console & console = *node.m_console_p;
+    const ConsoleProcessStatus & process_status = node.m_process_status;
 
-    this->drawToolbar(console, process_status, is_detached, actions);
-    ImGui::Separator();
+    ImGui::PushID(static_cast<int>(node.m_id));
+    constexpr ImGuiWindowFlags k_scope_flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    if (ImGui::BeginChild("##console_scope", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, k_scope_flags)) {
+        const con::InputState input_state = console.copyInputState();
+        std::string_view prompt = input_state.getPrompt();
+        if (prompt.empty()) { prompt = "> "; }
 
-    const bool show_candidates = not m_completion_dismissed and not m_completion.getCandidates().empty();
-    const std::size_t visible_rows = std::min(m_completion.getCandidates().size(), k_max_visible_candidates);
-    float candidate_list_height = 0.0f;
-    float candidate_bar_height = 0.0f;
-    if (show_candidates) {
-        candidate_list_height = static_cast<float>(visible_rows) * ImGui::GetTextLineHeightWithSpacing()
-            + ImGui::GetStyle().ItemSpacing.y;
-        candidate_bar_height = candidate_list_height + ImGui::GetStyle().ItemSpacing.y * 2.0f;
-    }
-    const float footer_height = candidate_bar_height + ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeightWithSpacing();
-
-    // Revision-gated read: skips internal shared_lock completely when revision is unchanged.
-    (void)console.readLines(m_read_buffer);
-    const GridDimensions measured_size = this->drawOutputRegion(footer_height);
-    if (not measured_size.isEmpty() and measured_size != m_last_reported_size) {
-        m_last_reported_size = measured_size;
-        actions.m_console.m_grid_resize = measured_size;
-    }
-    ImGui::Separator();
-
-    if (show_candidates) {
-        this->drawCompletionBar(candidate_list_height);
+        this->drawToolbar(node, is_root, is_detached, node_action, actions);
         ImGui::Separator();
+
+        const bool show_candidates = not m_completion_dismissed and not m_completion.getCandidates().empty();
+        const std::size_t visible_rows = std::min(m_completion.getCandidates().size(), k_max_visible_candidates);
+        float candidate_list_height = 0.0f;
+        float candidate_bar_height = 0.0f;
+        if (show_candidates) {
+            candidate_list_height = static_cast<float>(visible_rows) * ImGui::GetTextLineHeightWithSpacing()
+                + ImGui::GetStyle().ItemSpacing.y;
+            candidate_bar_height = candidate_list_height + ImGui::GetStyle().ItemSpacing.y * 2.0f;
+        }
+        const float footer_height = candidate_bar_height + ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeightWithSpacing();
+
+        // Revision-gated read: skips internal shared_lock completely when revision is unchanged.
+        (void)console.readLines(m_read_buffer);
+        const GridDimensions measured_size = this->drawOutputRegion(footer_height);
+        if (not measured_size.isEmpty() and measured_size != m_last_reported_size) {
+            m_last_reported_size = measured_size;
+            node_action.m_input.m_grid_resize = measured_size;
+        }
+        ImGui::Separator();
+
+        if (show_candidates) {
+            this->drawCompletionBar(candidate_list_height);
+            ImGui::Separator();
+        }
+        this->drawInputBar(console, prompt, process_status.m_running, node_action.m_input);
     }
-    this->drawInputBar(console, prompt, process_status.m_running, actions.m_console);
+    ImGui::EndChild();
+    ImGui::PopID();
 }
 
 int ImGuiConsoleView::on_input_callback(ImGuiInputTextCallbackData * data)
@@ -209,11 +221,20 @@ int ImGuiConsoleView::on_input_callback(ImGuiInputTextCallbackData * data)
     return ctx_p->m_view_p->handleInputCallback(*data, *ctx_p->m_console_p);
 }
 
-void ImGuiConsoleView::drawToolbar(const con::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions)
+void ImGuiConsoleView::drawToolbar(
+    const ConsoleNodeView & node, bool is_root, bool is_detached,
+    TargetedConsoleAction & node_action, UiActions & actions)
 {
+    const con::Console & console = *node.m_console_p;
+    const ConsoleProcessStatus & process_status = node.m_process_status;
     const con::ConsoleSnapshot snapshot = console.getSnapshot();
+
+    ImVec4 badge_color {0.42f, 0.86f, 0.96f, 1.0f};
+    if (not is_root) { badge_color = ImVec4(0.95f, 0.78f, 0.38f, 1.0f); }
+    ImGui::TextColored(badge_color, "[%s]", node.m_address.c_str());
+    ImGui::SameLine();
     if (ImGui::Button("Clear")) {
-        actions.m_console.m_clear_output = true;
+        node_action.m_input.m_clear_output = true;
         this->clearOutputSelection();
     }
     ImGui::SameLine();
@@ -222,32 +243,50 @@ void ImGuiConsoleView::drawToolbar(const con::Console & console, const ConsolePr
         this->copyOutputSelectionToClipboard(std::string_view {m_filter_buffer.data()});
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    bool mirror_host = not con::utils::has_flags(snapshot.getFlags(), con::ConsoleFlags::eNoHostOutput);
-    if (ImGui::Checkbox("Mirror Terminal", &mirror_host)) {
-        actions.m_console.m_mirror_host_output = mirror_host;
+    if (is_root) {
+        ImGui::SameLine();
+        bool mirror_host = not con::utils::has_flags(snapshot.getFlags(), con::ConsoleFlags::eNoHostOutput);
+        if (ImGui::Checkbox("Mirror", &mirror_host)) {
+            node_action.m_input.m_mirror_host_output = mirror_host;
+        }
     }
     ImGui::SameLine();
     ImGui::Checkbox("Auto-scroll", &m_auto_scroll);
     ImGui::SameLine();
+    if (ImGui::Button("+ Child")) { node_action.m_fission_count = 1; }
+    ImGui::SameLine();
+    if (ImGui::Button("Fission x2")) { node_action.m_fission_count = 2; }
+    if (not is_root) {
+        ImGui::SameLine();
+        if (ImGui::Button("Close")) { node_action.m_close_node = true; }
+    }
+    ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * k_filter_width_em);
     ImGui::InputTextWithHint("##filter", "Filter...", m_filter_buffer.data(), m_filter_buffer.size());
-    ImGui::SameLine();
-    const char * detach_label = "Pop Out Window";
-    if (is_detached) { detach_label = "Dock In Window"; }
-    if (ImGui::Button(detach_label)) { actions.m_toggle_detach = true; }
-    if (not is_detached) {
+    if (is_root) {
         ImGui::SameLine();
-        if (ImGui::Button("Hide (~)")) { actions.m_close_overlay = true; }
+        const char * detach_label = "Pop Out";
+        if (is_detached) { detach_label = "Dock"; }
+        if (ImGui::Button(detach_label)) { actions.m_toggle_detach = true; }
+        if (not is_detached) {
+            ImGui::SameLine();
+            if (ImGui::Button("Hide (~)")) { actions.m_close_overlay = true; }
+        }
     }
     if (not process_status.m_running) { return; }
 
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
-    if (ImGui::Button("Stop (^C)")) { actions.m_stop_console_pty = true; }
+    if (ImGui::Button("Stop (^C)")) {
+        if (is_root) { actions.m_stop_console_pty = true; }
+        else { node_action.m_input.m_trigger_interrupt = true; }
+    }
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    if (ImGui::Button("Kill")) { actions.m_kill_console_pty = true; }
+    if (ImGui::Button("Kill")) {
+        if (is_root) { actions.m_kill_console_pty = true; }
+        else { node_action.m_input.m_submit_line = "/detach"; }
+    }
     ImGui::SameLine();
     const std::string badge = std::format("[PTY: {} {:.1f}s]", process_status.m_label, process_status.m_elapsed_seconds);
     ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", badge.c_str());
@@ -404,7 +443,7 @@ void ImGuiConsoleView::drawCompletionBar(float list_height)
         ImGui::PushID(static_cast<int>(i));
         ImGui::PushStyleColor(ImGuiCol_Text, text_color);
         const std::string_view label = cand.getLabel();
-        if (ImGui::Selectable(std::string {label}.c_str(), is_selected, ImGuiSelectableFlags_AllowOverlap)) {
+        if (ImGui::Selectable(std::format("{}##cand", label).c_str(), is_selected, ImGuiSelectableFlags_AllowOverlap)) {
             m_selected_candidate_index = i;
             m_pending_candidate_index = i;
             m_focus_input_next = true;
@@ -434,7 +473,7 @@ void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view pro
     ImGui::PopStyleColor();
     ImGui::SameLine();
 
-    const bool window_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    const bool window_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
     if (not ImGui::GetIO().WantTextInput and window_focused
         and (ImGui::IsKeyPressed(ImGuiKey_Slash) or ImGui::IsKeyPressed(ImGuiKey_Enter))) {
         m_focus_input_next = true;

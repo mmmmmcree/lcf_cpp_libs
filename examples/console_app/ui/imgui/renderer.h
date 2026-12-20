@@ -20,7 +20,7 @@ public:
     virtual ImGuiContext * getImGuiContext() const noexcept = 0;
     virtual void resize(lcf::win::PixelSize pixel_size) = 0;
     virtual bool beginFrame(float clear_r, float clear_g, float clear_b) = 0;
-    virtual void endFrame() = 0;
+    virtual void endFrame(bool vsync = true) = 0;
 };
 
 } // namespace lcf::console_app::imgui_backend

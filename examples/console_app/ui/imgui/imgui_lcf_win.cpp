@@ -263,62 +263,85 @@ void merge_font_file(
     (void)io.Fonts->AddFontFromFileTTF(std::string {path}.c_str(), font_px, &merge_cfg, ranges);
 }
 
-bool load_terminal_fonts(ImGuiIO & io, float font_px)
+struct TerminalFontPaths
 {
-    std::vector<std::filesystem::path> nerd_dirs;
+    std::string m_primary {};
+    std::string m_nerd {};
+    std::vector<std::string> m_symbols {};
+    std::string m_cjk {};
+};
+
+const TerminalFontPaths & resolve_terminal_font_paths()
+{
+    static const TerminalFontPaths k_paths = [] {
+        TerminalFontPaths paths {};
+        std::vector<std::filesystem::path> nerd_dirs;
 #if defined(_WIN32)
-    nerd_dirs.emplace_back("C:/Windows/Fonts");
-    if (const std::string local_app_data = get_env_string("LOCALAPPDATA"); not local_app_data.empty()) {
-        nerd_dirs.push_back(std::filesystem::path {local_app_data} / "Microsoft" / "Windows" / "Fonts");
-    }
-    constexpr std::array<const char *, 2> k_mono {{"C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consola.ttf"}};
-    constexpr std::array<const char *, 2> k_sym {{"C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/seguiemj.ttf"}};
-    constexpr std::array<const char *, 1> k_cjk {{"C:/Windows/Fonts/msyh.ttc"}};
+        nerd_dirs.emplace_back("C:/Windows/Fonts");
+        if (const std::string local_app_data = get_env_string("LOCALAPPDATA"); not local_app_data.empty()) {
+            nerd_dirs.push_back(std::filesystem::path {local_app_data} / "Microsoft" / "Windows" / "Fonts");
+        }
+        constexpr std::array<const char *, 2> k_mono {{"C:/Windows/Fonts/CascadiaMono.ttf", "C:/Windows/Fonts/consola.ttf"}};
+        constexpr std::array<const char *, 2> k_sym {{"C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/seguiemj.ttf"}};
+        constexpr std::array<const char *, 1> k_cjk {{"C:/Windows/Fonts/msyh.ttc"}};
 #elif defined(__APPLE__)
-    if (const std::string home = get_env_string("HOME"); not home.empty()) {
-        nerd_dirs.push_back(std::filesystem::path {home} / "Library" / "Fonts");
-    }
-    nerd_dirs.emplace_back("/Library/Fonts");
-    constexpr std::array<const char *, 1> k_mono {{"/System/Library/Fonts/Menlo.ttc"}};
-    constexpr std::array<const char *, 1> k_sym {{"/System/Library/Fonts/Apple Symbols.ttf"}};
-    constexpr std::array<const char *, 1> k_cjk {{"/System/Library/Fonts/PingFang.ttc"}};
+        if (const std::string home = get_env_string("HOME"); not home.empty()) {
+            nerd_dirs.push_back(std::filesystem::path {home} / "Library" / "Fonts");
+        }
+        nerd_dirs.emplace_back("/Library/Fonts");
+        constexpr std::array<const char *, 1> k_mono {{"/System/Library/Fonts/Menlo.ttc"}};
+        constexpr std::array<const char *, 1> k_sym {{"/System/Library/Fonts/Apple Symbols.ttf"}};
+        constexpr std::array<const char *, 1> k_cjk {{"/System/Library/Fonts/PingFang.ttc"}};
 #elif defined(__linux__)
-    if (const std::string home = get_env_string("HOME"); not home.empty()) {
-        nerd_dirs.push_back(std::filesystem::path {home} / ".local" / "share" / "fonts");
-    }
-    nerd_dirs.emplace_back("/usr/share/fonts");
-    constexpr std::array<const char *, 2> k_mono {{
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-    }};
-    constexpr std::array<const char *, 1> k_sym {{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}};
-    constexpr std::array<const char *, 1> k_cjk {{"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"}};
+        if (const std::string home = get_env_string("HOME"); not home.empty()) {
+            nerd_dirs.push_back(std::filesystem::path {home} / ".local" / "share" / "fonts");
+        }
+        nerd_dirs.emplace_back("/usr/share/fonts");
+        constexpr std::array<const char *, 2> k_mono {{
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        }};
+        constexpr std::array<const char *, 1> k_sym {{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}};
+        constexpr std::array<const char *, 1> k_cjk {{"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"}};
 #else
-    constexpr std::array<const char *, 0> k_mono {};
-    constexpr std::array<const char *, 0> k_sym {};
-    constexpr std::array<const char *, 0> k_cjk {};
+        constexpr std::array<const char *, 0> k_mono {};
+        constexpr std::array<const char *, 0> k_sym {};
+        constexpr std::array<const char *, 0> k_cjk {};
 #endif
 
-    const std::string nerd_path = find_best_nerd_font(nerd_dirs);
-    std::string primary_path = find_existing_font(k_mono);
-    if (primary_path.empty()) { primary_path = nerd_path; }
-    if (primary_path.empty()) { return false; }
+        paths.m_nerd = find_best_nerd_font(nerd_dirs);
+        paths.m_primary = find_existing_font(k_mono);
+        if (paths.m_primary.empty()) { paths.m_primary = paths.m_nerd; }
+        std::error_code ec;
+        for (const char * sym_path : k_sym) {
+            if (sym_path and paths.m_primary != sym_path and std::filesystem::exists(sym_path, ec)) {
+                paths.m_symbols.emplace_back(sym_path);
+            }
+        }
+        paths.m_cjk = find_existing_font(k_cjk);
+        return paths;
+    }();
+    return k_paths;
+}
+
+bool load_terminal_fonts(ImGuiIO & io, float font_px)
+{
+    const TerminalFontPaths & paths = resolve_terminal_font_paths();
+    if (paths.m_primary.empty()) { return false; }
 
     io.Fonts->Flags |= ImFontAtlasFlags_NoPowerOfTwoHeight;
 
     ImFontConfig primary_cfg {};
     primary_cfg.OversampleH = 1;
     primary_cfg.OversampleV = 1;
-    if (io.Fonts->AddFontFromFileTTF(primary_path.c_str(), font_px, &primary_cfg, terminal_base_glyph_ranges()) == nullptr) {
+    if (io.Fonts->AddFontFromFileTTF(paths.m_primary.c_str(), font_px, &primary_cfg, terminal_base_glyph_ranges()) == nullptr) {
         return false;
     }
-    merge_font_file(io, nerd_path, font_px, terminal_nerd_glyph_ranges(), 1);
-    for (const char * sym_path : k_sym) {
-        if (sym_path and primary_path != sym_path) {
-            merge_font_file(io, sym_path, font_px, terminal_symbol_glyph_ranges(), 1);
-        }
+    merge_font_file(io, paths.m_nerd, font_px, terminal_nerd_glyph_ranges(), 1);
+    for (const std::string & sym_path : paths.m_symbols) {
+        merge_font_file(io, sym_path, font_px, terminal_symbol_glyph_ranges(), 1);
     }
-    merge_font_file(io, find_existing_font(k_cjk), font_px, io.Fonts->GetGlyphRangesChineseFull(), 1);
+    merge_font_file(io, paths.m_cjk, font_px, io.Fonts->GetGlyphRangesChineseSimplifiedCommon(), 1);
     return true;
 }
 

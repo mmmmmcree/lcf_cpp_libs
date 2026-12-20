@@ -3,16 +3,19 @@
 #include <log/log.h>
 
 #include <array>
+#include <filesystem>
 #include <format>
 #include <utility>
 
 namespace lcf::console_app {
 
+namespace fs = std::filesystem;
 namespace log = lcf::log;
 namespace pty = lcf::pty;
 namespace vt = lcf::vterm;
 
 bool TerminalPipeline::init(
+    PtyPollerHost & poller_host,
     WorkspaceState & workspace,
     vt::utils::AnyWakeableRef screen_wake_target,
     pty::utils::AnyWakeableRef pty_wake_target)
@@ -33,6 +36,7 @@ bool TerminalPipeline::init(
         // Let ConPTY's immediate repaint chunk (~0.3ms) land before flipping vterm size, so UI jumps cleanly in 1 frame.
         .m_resize_settle_delay = std::chrono::milliseconds(8),
         .m_restart_if_running = true,
+        .m_track_process_metadata = true,
         .m_wake_target = pty_wake_target,
     };
     PtyCallbacks callbacks {
@@ -68,7 +72,7 @@ bool TerminalPipeline::init(
         },
     };
 
-    const auto pty_result = m_pty.init(std::move(pty_options), std::move(callbacks));
+    const auto pty_result = m_pty.init(poller_host, std::move(pty_options), std::move(callbacks));
     if (not pty_result) {
         log::error("make_pseudo_terminal (terminal tab) failed: {}", pty_result.error().message());
         m_emulator.shutdown();
@@ -81,22 +85,31 @@ void TerminalPipeline::shutdown()
 {
     m_pty.shutdown();
     m_emulator.shutdown();
+    m_initial_cwd.clear();
     m_output_batch.clear();
     m_workspace_p = nullptr;
 }
 
-void TerminalPipeline::startDefaultShell()
+void TerminalPipeline::setInitialWorkingDirectory(std::string_view cwd)
+{
+    m_initial_cwd.assign(cwd);
+}
+
+void TerminalPipeline::startDefaultShell(std::string_view cwd_override)
 {
     if (not m_workspace_p) { return; }
-    std::string label;
-    pty::SpawnOptions options = make_default_shell_options(m_workspace_p->getWorkingDirectory(), label);
+    const std::string cwd = this->resolveWorkingDirectory(cwd_override);
+    pty::SpawnOptions options = pty::make_default_shell_options(cwd);
+    std::string label = fs::path {options.getProgram()}.stem().string();
+    if (label.empty()) { label = "shell"; }
     (void)m_pty.spawn(std::move(options), std::move(label));
 }
 
-void TerminalPipeline::startShellCommand(std::string_view command_line, std::string_view label)
+void TerminalPipeline::startShellCommand(std::string_view command_line, std::string_view label, std::string_view cwd_override)
 {
     if (command_line.empty() or not m_workspace_p) { return; }
-    pty::SpawnOptions options = pty::make_shell_command_options(command_line, m_workspace_p->getWorkingDirectory());
+    const std::string cwd = this->resolveWorkingDirectory(cwd_override);
+    pty::SpawnOptions options = pty::make_shell_command_options(command_line, cwd);
     options.setEnvironment("TERM", "xterm-256color");
     options.setEnvironment("COLORTERM", "truecolor");
     std::string request_label {label};
@@ -129,15 +142,43 @@ void TerminalPipeline::applyInputActions(const TerminalInputActions & actions)
     for (const vt::MouseEvent & mouse : actions.m_mouse_events) { this->sendMouse(mouse); }
 }
 
+std::string TerminalPipeline::resolveWorkingDirectory(std::string_view cwd_override) const
+{
+    std::error_code ec;
+    if (not cwd_override.empty() and fs::is_directory(fs::path {cwd_override}, ec)) {
+        return std::string {cwd_override};
+    }
+    if (const std::string osc_cwd = m_emulator.copyWorkingDirectory(); not osc_cwd.empty()) {
+        ec.clear();
+        if (fs::is_directory(fs::path {osc_cwd}, ec)) { return osc_cwd; }
+    }
+    if (const auto live_cwd = m_pty.getWorkingDirectory(); live_cwd.has_value() and not live_cwd->empty()) {
+        ec.clear();
+        if (fs::is_directory(fs::path {*live_cwd}, ec)) { return *live_cwd; }
+    }
+    if (not m_initial_cwd.empty()) {
+        ec.clear();
+        if (fs::is_directory(fs::path {m_initial_cwd}, ec)) { return m_initial_cwd; }
+    }
+    if (m_workspace_p != nullptr) { return m_workspace_p->getWorkingDirectory(); }
+    return ".";
+}
+
 TerminalStatus TerminalPipeline::getViewStatus() const
 {
     const PtyStatusSnapshot snap = m_pty.getStatus();
     std::optional<int> exit_code {};
     if (snap.m_last_exit.has_value()) { exit_code = snap.m_last_exit->getCode(); }
+    std::string cwd = m_emulator.copyWorkingDirectory();
+    if (cwd.empty()) { cwd = snap.m_working_directory; }
+    if (cwd.empty()) { cwd = m_initial_cwd; }
+    if (cwd.empty() and m_workspace_p != nullptr) { cwd = m_workspace_p->getWorkingDirectory(); }
     return TerminalStatus {
         .m_running = snap.m_running,
         .m_started_once = snap.m_started_once,
         .m_label = snap.m_label,
+        .m_working_directory = std::move(cwd),
+        .m_foreground_pid = snap.m_foreground_pid,
         .m_size = {snap.m_size.getCols(), snap.m_size.getRows()},
         .m_last_exit_code = exit_code,
     };

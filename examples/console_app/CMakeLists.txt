@@ -15,13 +15,17 @@ set(console_app_sources
     # Layer 1: isolated single-library subsystems
     console/console_host.cpp
     console/vt_stream_adapter.cpp
+    pty/pty_poller_host.cpp
     pty/pty_process.cpp
     vterm/terminal_emulator.cpp
     cli/command_engine.cpp
 
     # Layer 2: application wiring & pipelines
     app/console_pty_pipeline.cpp
+    app/route_address.cpp
+    app/console_tree.cpp
     app/terminal_pipeline.cpp
+    app/terminal_workspace.cpp
     app/input_router.cpp
     app/app_session.cpp
     app/smoke_test.cpp
@@ -29,6 +33,7 @@ set(console_app_sources
     # Layer 3: decoupled presentation (window + console + vterm + ImGui)
     ui/imgui/imgui_console_view.cpp
     ui/imgui/imgui_lcf_win.cpp
+    ui/imgui/imgui_split_layout.cpp
     ui/imgui/imgui_terminal_view.cpp
     ui/imgui/imgui_ui_surface.cpp
 )

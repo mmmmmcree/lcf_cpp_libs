@@ -289,6 +289,7 @@ public:
         if (m_egl_context == k_egl_no_context) { return false; }
         if (api.make_current(m_egl_display, m_egl_surface, m_egl_surface, m_egl_context) != k_egl_true) { return false; }
         (void)api.swap_interval(m_egl_display, 1);
+        m_swap_interval = 1;
 
         m_imgui_context_p = ImGui::CreateContext();
         ImGui::SetCurrentContext(m_imgui_context_p);
@@ -323,11 +324,17 @@ public:
         return true;
     }
 
-    void endFrame() override
+    void endFrame(bool vsync) override
     {
         if (not m_imgui_context_p or m_egl_display == k_egl_no_display) { return; }
         auto & api = egl_api();
         if (api.make_current(m_egl_display, m_egl_surface, m_egl_surface, m_egl_context) != k_egl_true) { return; }
+        int target_interval = 0;
+        if (vsync) { target_interval = 1; }
+        if (target_interval != m_swap_interval) {
+            (void)api.swap_interval(m_egl_display, target_interval);
+            m_swap_interval = target_interval;
+        }
         ImGui::SetCurrentContext(m_imgui_context_p);
         ImGui::Render();
         api.gl_viewport(0, 0, static_cast<std::int32_t>(m_width), static_cast<std::int32_t>(m_height));
@@ -344,6 +351,7 @@ private:
     void * m_x11_display_p = nullptr;
     std::uint32_t m_width = 1u;
     std::uint32_t m_height = 1u;
+    int m_swap_interval = 1;
     float m_clear_r = 0.08f;
     float m_clear_g = 0.10f;
     float m_clear_b = 0.14f;

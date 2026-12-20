@@ -26,7 +26,10 @@ inline constexpr std::size_t k_filter_buffer_bytes = 128u;
 class ImGuiConsoleView
 {
 public:
-    void draw(lcf::console::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions);
+    void draw(
+        const ConsoleNodeView & node, bool is_root, bool is_detached,
+        TargetedConsoleAction & node_action, UiActions & actions);
+    void requestFocus() noexcept { m_focus_input_next = true; }
 private:
     struct InputCallbackContext
     {
@@ -44,7 +47,9 @@ private:
 
     static int on_input_callback(ImGuiInputTextCallbackData * data);
 
-    void drawToolbar(const lcf::console::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions);
+    void drawToolbar(
+        const ConsoleNodeView & node, bool is_root, bool is_detached,
+        TargetedConsoleAction & node_action, UiActions & actions);
     GridDimensions drawOutputRegion(float footer_height);
     void drawCompletionBar(float list_height);
     void drawInputBar(lcf::console::Console & console, std::string_view prompt, bool pty_running, ConsoleInputActions & console_actions);
@@ -75,7 +80,7 @@ private:
     bool m_candidate_selected_by_key = false;
     bool m_cursor_at_end = true;
     bool m_auto_scroll = true;
-    bool m_focus_input_next = true;
+    bool m_focus_input_next = false;
     bool m_scroll_candidate_into_view = false;
     std::uint64_t m_last_total_lines = 0;
 };

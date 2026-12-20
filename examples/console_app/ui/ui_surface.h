@@ -1,11 +1,10 @@
 #pragma once
 
 #include "ui/ui_types.h"
-#include "vterm/terminal_emulator.h"
 
-#include <console/Console.h>
 #include <window/Display.h>
 
+#include <cstddef>
 #include <memory>
 
 namespace lcf::console_app {
@@ -19,16 +18,14 @@ public:
     virtual void resize(lcf::win::PixelSize pixel_size) = 0;
     virtual void feedEvent(const lcf::win::Event & ev, float dpi_scale) = 0;
     virtual bool wantsTextInput() const noexcept = 0;
-    virtual void selectTerminalTab(bool focus_canvas = true) noexcept = 0;
+    virtual void selectTerminalTab(TerminalTabId tab_id, TerminalPaneId focus_pane_id = 0u) noexcept = 0;
     virtual UiActions renderMainWindow(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console, const ConsoleProcessStatus & console_process_status,
-        const TerminalEmulator & terminal_emulator, const TerminalStatus & terminal_status,
-        bool has_detached_window, bool show_overlay) = 0;
-    virtual UiActions renderDetachedConsole(
+        const ConsoleProcessStatus & host_status, const WorkspaceRenderView & workspace,
+        bool has_detached_window, bool show_overlay, std::size_t extra_window_count, bool vsync = true) = 0;
+    virtual UiActions renderSecondaryWindow(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console, const ConsoleProcessStatus & console_process_status,
-        const TerminalEmulator & terminal_emulator, const TerminalStatus & terminal_status) = 0;
+        const WorkspaceRenderView & workspace, bool is_detached_console, bool vsync = true) = 0;
 };
 
 [[nodiscard]] std::unique_ptr<UiSurface> make_ui_surface(

@@ -14,6 +14,7 @@ struct ConsoleHostOptions
     lcf::console::ConsoleFlags m_flags = lcf::console::ConsoleFlags::eNone;
     lcf::console::utils::AnyWakeableRef m_output_wake_target {};
     lcf::console::utils::AnyWakeableRef m_input_wake_target {};
+    bool m_compact = false;
     bool m_start_io_thread = true;
 };
 
