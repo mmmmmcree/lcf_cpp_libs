@@ -93,11 +93,11 @@ void CommandEngine::init(CommandHandler handler)
     help_cmd.setCallback([this] {
         if (not m_handler.m_on_help) { return; }
         if (auto sub = m_registry->findCommand(m_help_target); not m_help_target.empty() and sub) {
-            m_handler.m_on_help(std::format("\n{}", sub.formatHelp()));
+            m_handler.m_on_help(sub.formatHelp());
             return;
         }
         m_handler.m_on_help(std::format(
-            "\n{}Tip: prefix any shell command with '!' (e.g. !git status), or use /attach python -i.",
+            "{}Tip: prefix any shell command with '!' (e.g. !git status), or use /attach python -i.",
             m_registry->formatHelp()));
     });
 

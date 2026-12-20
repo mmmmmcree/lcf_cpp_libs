@@ -38,6 +38,8 @@ int main(int argc, char ** argv)
     log_options.setLoggerName("app")
         .setLevel(log::Level::eTrace)
         .setDispatchMode(log::DispatchMode::eSync)
+        .setMaxMessageBytes(4096u)
+        .setMaxLineBytes(8192u)
         .setConsoleOptions(log::ConsoleSinkOptions {}.setColorMode(log::ColorMode::eAlways));
     auto log_guard = log::configure(log_options);
     if (not log_guard) {

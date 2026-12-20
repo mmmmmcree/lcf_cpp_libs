@@ -36,6 +36,14 @@ constexpr std::array<BangPreset, 6> k_bang_presets {{
     {"!python --version", "Check Python availability"},
 }};
 
+void emit_help_text(con::Console * console_p, std::string_view text)
+{
+    while (not text.empty() and (text.front() == '\n' or text.front() == '\r')) { text.remove_prefix(1u); }
+    while (not text.empty() and (text.back() == '\n' or text.back() == '\r')) { text.remove_suffix(1u); }
+    if (text.empty() or not console_p) { return; }
+    console_p->writeLine(con::StreamKind::eSystem, text);
+}
+
 void dispatch_log_message(std::string_view level, std::string_view message)
 {
     if (level == "trace") { log::trace("{}", message); }
@@ -82,6 +90,7 @@ void append_history_hint(
 
 void InputRouter::init(InputRouterHost host)
 {
+    m_console_p = &host.m_console;
     m_console_pty_p = &host.m_console_pty;
     m_workspace_p = &host.m_workspace;
     m_on_workspace_changed = std::move(host.m_on_workspace_changed);
@@ -90,7 +99,7 @@ void InputRouter::init(InputRouterHost host)
     m_history_buffer.reserve(host.m_console.getHistoryBufferCapacity());
 
     m_commands.init(CommandHandler {
-        .m_on_help = [](std::string_view text) { log::info("{}", text); },
+        .m_on_help = [this](std::string_view text) { emit_help_text(m_console_p, text); },
         .m_on_log = [](std::string_view level, std::string_view message) { dispatch_log_message(level, message); },
         .m_on_stdout = [](std::string_view text) { std::cout << text << '\n' << std::flush; },
         .m_on_stderr = [](std::string_view text) { std::cerr << text << '\n' << std::flush; },
@@ -148,7 +157,7 @@ bool InputRouter::executeLine(std::string_view line)
     if (line.front() == '/') {
         const CommandExecuteResult result = m_commands.executeCommand(line);
         if (not result.m_ok) { log::warn("{}", result.m_message); return true; }
-        if (result.m_help_requested) { log::info("\n{}", result.m_message); return true; }
+        if (result.m_help_requested) { emit_help_text(m_console_p, result.m_message); return true; }
         return not result.m_quit_requested;
     }
 

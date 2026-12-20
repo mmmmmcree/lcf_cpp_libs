@@ -38,6 +38,7 @@ private:
 private:
     CommandEngine m_commands {};
     lcf::console::HistoryBuffer m_history_buffer {};
+    lcf::console::Console * m_console_p = nullptr;
     ConsolePtyPipeline * m_console_pty_p = nullptr;
     WorkspaceState * m_workspace_p = nullptr;
     std::function<void()> m_on_workspace_changed {};
