@@ -5,10 +5,12 @@
 #include <console/Console.h>
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 struct ImGuiInputTextCallbackData;
 
@@ -32,6 +34,14 @@ private:
         lcf::console::Console * m_console_p = nullptr;
     };
 
+    struct OutputSelectionPoint
+    {
+        std::uint64_t m_line_sequence = 0;
+        std::size_t m_byte_offset = 0;
+
+        constexpr auto operator<=>(const OutputSelectionPoint &) const noexcept = default;
+    };
+
     static int on_input_callback(ImGuiInputTextCallbackData * data);
 
     void drawToolbar(const lcf::console::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions);
@@ -43,14 +53,22 @@ private:
     void applyCandidate(ImGuiInputTextCallbackData & data, lcf::console::Console & console, std::size_t index);
     std::string_view activeGhostHint(std::string_view input_text) const noexcept;
     bool shouldApplyCandidateOnEnter(std::string_view typed_text) const noexcept;
+    bool hasOutputSelection() const noexcept;
+    void clearOutputSelection() noexcept;
+    std::pair<OutputSelectionPoint, OutputSelectionPoint> normalizedOutputSelection() const noexcept;
+    void copyOutputSelectionToClipboard(std::string_view filter) const;
 private:
     lcf::console::ReadBuffer m_read_buffer {};
     lcf::console::CompletionResult m_completion {};
+    std::vector<std::size_t> m_filtered_line_indices {};
     std::array<char, k_input_buffer_bytes> m_input_buffer {};
     std::array<char, k_filter_buffer_bytes> m_filter_buffer {};
     std::size_t m_selected_candidate_index = 0;
     std::optional<std::size_t> m_pending_candidate_index {};
+    std::optional<OutputSelectionPoint> m_output_selection_start {};
+    std::optional<OutputSelectionPoint> m_output_selection_end {};
     GridDimensions m_last_reported_size {};
+    bool m_selecting_output = false;
     bool m_pending_accept_hint = false;
     bool m_pending_clear_input = false;
     bool m_completion_dismissed = false;

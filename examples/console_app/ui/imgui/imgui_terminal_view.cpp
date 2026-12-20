@@ -276,7 +276,7 @@ void ImGuiTerminalView::draw(const TerminalEmulator & emulator, const TerminalSt
     const float cell_h = std::max(10.0f, ImGui::GetTextLineHeight());
 
     constexpr ImGuiWindowFlags k_canvas_flags =
-        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs;
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoMove;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, to_col32(vt::config::k_default_background));
     const bool canvas_open = ImGui::BeginChild("##vterm_canvas", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, k_canvas_flags);
@@ -528,6 +528,7 @@ void ImGuiTerminalView::handleMouse(
         io.MousePos, origin_x, origin_y, cell_w, cell_h, m_screen.getRows(), m_screen.getCols());
     const vt::KeyModifierFlags mods = current_key_mods(io);
     const bool track_mouse = m_screen.isMouseTrackingEnabled() and not io.KeyShift;
+    if (canvas_hovered and not track_mouse) { ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput); }
 
     if (canvas_hovered and io.MouseWheel != 0.0f) {
         const int steps = std::max(1, static_cast<int>(std::round(std::abs(io.MouseWheel))));
@@ -603,6 +604,13 @@ void ImGuiTerminalView::handleKeyboard(TerminalInputActions & terminal_actions)
         or (io.KeyCtrl and not io.KeyShift and ImGui::IsKeyPressed(ImGuiKey_Insert, true))) {
         if (ImGui::IsKeyPressed(ImGuiKey_C, false) or ImGui::IsKeyPressed(ImGuiKey_Insert, false)) {
             this->copySelectionToClipboard();
+        }
+        return;
+    }
+    if (this->hasSelection() and io.KeyCtrl and not io.KeyShift and not io.KeyAlt and ImGui::IsKeyPressed(ImGuiKey_C, true)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+            this->copySelectionToClipboard();
+            this->clearSelection();
         }
         return;
     }

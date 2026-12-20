@@ -32,6 +32,7 @@ constexpr ImVec4 k_candidate_selected_color {0.42f, 0.86f, 0.96f, 1.0f};
 constexpr ImVec4 k_candidate_label_color {0.82f, 0.86f, 0.92f, 1.0f};
 constexpr ImVec4 k_hint_text_color {0.55f, 0.61f, 0.70f, 0.85f};
 constexpr ImU32 k_ghost_text_col32 = IM_COL32(138, 152, 174, 175);
+constexpr ImU32 k_selection_col32 = IM_COL32(76, 136, 228, 110);
 
 constexpr char ascii_to_lower(char ch) noexcept
 {
@@ -85,30 +86,51 @@ void draw_styled_line(const con::StyledLine & line)
     }
 }
 
+void flatten_line_text(const con::StyledLine & line, std::string & out)
+{
+    out.clear();
+    for (const con::TextSegment & segment : line.getSegments()) { out.append(segment.getText()); }
+}
+
+std::size_t utf8_char_length(std::string_view text, std::size_t offset) noexcept
+{
+    const std::size_t remaining = text.size() - offset;
+    if (remaining == 0u) { return 0u; }
+    const auto lead = static_cast<unsigned char>(text[offset]);
+    std::size_t len = 1u;
+    if ((lead & 0xE0u) == 0xC0u) { len = 2u; }
+    else if ((lead & 0xF0u) == 0xE0u) { len = 3u; }
+    else if ((lead & 0xF8u) == 0xF0u) { len = 4u; }
+    return std::min(len, remaining);
+}
+
+std::size_t hit_test_line_byte_offset(std::string_view text, float local_x) noexcept
+{
+    if (local_x <= 0.0f or text.empty()) { return 0u; }
+    float x = 0.0f;
+    std::size_t offset = 0u;
+    while (offset < text.size()) {
+        const std::size_t char_len = utf8_char_length(text, offset);
+        const char * begin_p = text.data() + offset;
+        const float glyph_w = ImGui::CalcTextSize(begin_p, begin_p + char_len).x;
+        if (local_x < x + glyph_w * 0.5f) { return offset; }
+        x += glyph_w;
+        offset += char_len;
+    }
+    return text.size();
+}
+
+float measure_line_prefix_x(std::string_view text, std::size_t byte_offset) noexcept
+{
+    const std::size_t clamped = std::min(byte_offset, text.size());
+    if (clamped == 0u) { return 0.0f; }
+    return ImGui::CalcTextSize(text.data(), text.data() + clamped).x;
+}
+
 bool line_matches_filter(const con::StyledLine & line, std::string_view filter, std::string & scratch)
 {
-    scratch.clear();
-    for (const con::TextSegment & segment : line.getSegments()) { scratch.append(segment.getText()); }
+    flatten_line_text(line, scratch);
     return contains_case_insensitive(scratch, filter);
-}
-
-void draw_filtered_lines(const con::ReadBuffer & buffer, std::string_view filter)
-{
-    std::string line_text;
-    for (const con::StyledLine & line : buffer) {
-        if (line_matches_filter(line, filter, line_text)) { draw_styled_line(line); }
-    }
-}
-
-void draw_clipped_lines(const con::ReadBuffer & buffer)
-{
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(buffer.size()));
-    while (clipper.Step()) {
-        const auto start = static_cast<std::size_t>(clipper.DisplayStart);
-        const auto count = static_cast<std::size_t>(clipper.DisplayEnd - clipper.DisplayStart);
-        for (const con::StyledLine & line : buffer.getLines().subspan(start, count)) { draw_styled_line(line); }
-    }
 }
 
 void sync_console_to_imgui(ImGuiInputTextCallbackData & data, const con::Console & console)
@@ -190,7 +212,16 @@ int ImGuiConsoleView::on_input_callback(ImGuiInputTextCallbackData * data)
 void ImGuiConsoleView::drawToolbar(const con::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions)
 {
     const con::ConsoleSnapshot snapshot = console.getSnapshot();
-    if (ImGui::Button("Clear")) { actions.m_console.m_clear_output = true; }
+    if (ImGui::Button("Clear")) {
+        actions.m_console.m_clear_output = true;
+        this->clearOutputSelection();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(not this->hasOutputSelection());
+    if (ImGui::Button("Copy")) {
+        this->copyOutputSelectionToClipboard(std::string_view {m_filter_buffer.data()});
+    }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     bool mirror_host = not con::utils::has_flags(snapshot.getFlags(), con::ConsoleFlags::eNoHostOutput);
     if (ImGui::Checkbox("Mirror Terminal", &mirror_host)) {
@@ -225,18 +256,123 @@ void ImGuiConsoleView::drawToolbar(const con::Console & console, const ConsolePr
 GridDimensions ImGuiConsoleView::drawOutputRegion(float footer_height)
 {
     GridDimensions measured {};
-    if (not ImGui::BeginChild("##scroll_region", ImVec2(0.0f, -footer_height), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+    constexpr ImGuiWindowFlags k_output_flags = ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoMove;
+    if (not ImGui::BeginChild("##scroll_region", ImVec2(0.0f, -footer_height), ImGuiChildFlags_None, k_output_flags)) {
         ImGui::EndChild();
         return measured;
     }
     measured = measure_terminal_grid(ImGui::GetContentRegionAvail());
+    if (m_read_buffer.isEmpty()) { this->clearOutputSelection(); }
+
     const std::string_view filter {m_filter_buffer.data()};
+    std::string line_scratch;
+    std::size_t visible_count = m_read_buffer.size();
+    if (not filter.empty()) {
+        m_filtered_line_indices.clear();
+        for (std::size_t idx = 0u; idx < m_read_buffer.size(); ++idx) {
+            if (line_matches_filter(m_read_buffer[idx], filter, line_scratch)) {
+                m_filtered_line_indices.push_back(idx);
+            }
+        }
+        visible_count = m_filtered_line_indices.size();
+    }
+    const auto visible_line = [&](std::size_t row) noexcept -> const con::StyledLine & {
+        if (filter.empty()) { return m_read_buffer[row]; }
+        return m_read_buffer[m_filtered_line_indices[row]];
+    };
+
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, k_output_item_spacing);
-    if (filter.empty()) { draw_clipped_lines(m_read_buffer); }
-    else { draw_filtered_lines(m_read_buffer, filter); }
+    const ImVec2 content_origin = ImGui::GetCursorScreenPos();
+    const float row_height = ImGui::GetTextLineHeight();
+    const float row_step = std::max(1.0f, ImGui::GetTextLineHeightWithSpacing());
+
+    const ImVec2 win_pos = ImGui::GetWindowPos();
+    float inner_w = ImGui::GetWindowWidth();
+    if (ImGui::GetScrollMaxY() > 0.0f) { inner_w = std::max(0.0f, inner_w - ImGui::GetStyle().ScrollbarSize); }
+    float inner_h = ImGui::GetWindowHeight();
+    if (ImGui::GetScrollMaxX() > 0.0f) { inner_h = std::max(0.0f, inner_h - ImGui::GetStyle().ScrollbarSize); }
+    const ImVec2 mouse_pos = ImGui::GetMousePos();
+    const bool region_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+    const bool over_text_area = region_hovered
+        and mouse_pos.x >= win_pos.x and mouse_pos.x < win_pos.x + inner_w
+        and mouse_pos.y >= win_pos.y and mouse_pos.y < win_pos.y + inner_h;
+    if (over_text_area) { ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput); }
+
+    const auto hit_test_mouse = [&]() -> OutputSelectionPoint {
+        const auto raw_row = static_cast<std::ptrdiff_t>(std::floor((mouse_pos.y - content_origin.y) / row_step));
+        const auto max_row = static_cast<std::ptrdiff_t>(visible_count - 1u);
+        const auto clamped_row = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(raw_row, 0, max_row));
+        const con::StyledLine & target_line = visible_line(clamped_row);
+        flatten_line_text(target_line, line_scratch);
+        std::size_t byte_offset = 0u;
+        if (raw_row >= static_cast<std::ptrdiff_t>(visible_count)) {
+            byte_offset = line_scratch.size();
+        } else if (raw_row >= 0) {
+            byte_offset = hit_test_line_byte_offset(line_scratch, mouse_pos.x - content_origin.x);
+        }
+        return OutputSelectionPoint {.m_line_sequence = target_line.getSequence(), .m_byte_offset = byte_offset};
+    };
+
+    if (over_text_area and ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (visible_count > 0u) {
+            const OutputSelectionPoint hit = hit_test_mouse();
+            m_output_selection_start = hit;
+            m_output_selection_end = hit;
+            m_selecting_output = true;
+        } else {
+            this->clearOutputSelection();
+        }
+    }
+    if (m_selecting_output and ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (visible_count > 0u) { m_output_selection_end = hit_test_mouse(); }
+        if (mouse_pos.y < win_pos.y) {
+            ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollY() - row_step));
+        } else if (mouse_pos.y > win_pos.y + inner_h) {
+            ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), ImGui::GetScrollY() + row_step));
+        }
+    }
+    if (m_selecting_output and ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        m_selecting_output = false;
+        if (m_output_selection_start == m_output_selection_end) { this->clearOutputSelection(); }
+    }
+    if (over_text_area and ImGui::IsMouseClicked(ImGuiMouseButton_Right) and this->hasOutputSelection()) {
+        this->copyOutputSelectionToClipboard(filter);
+        this->clearOutputSelection();
+    }
+
+    const bool has_sel = this->hasOutputSelection();
+    std::pair<OutputSelectionPoint, OutputSelectionPoint> selection {};
+    if (has_sel) { selection = this->normalizedOutputSelection(); }
+    const auto [sel_start, sel_end] = selection;
+    const float space_width = ImGui::CalcTextSize(" ").x;
+    ImDrawList * draw_list = ImGui::GetWindowDrawList();
+
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(visible_count));
+    while (clipper.Step()) {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+            const con::StyledLine & line = visible_line(static_cast<std::size_t>(row));
+            const std::uint64_t seq = line.getSequence();
+            if (has_sel and seq >= sel_start.m_line_sequence and seq <= sel_end.m_line_sequence) {
+                const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+                flatten_line_text(line, line_scratch);
+                std::size_t byte_from = 0u;
+                if (seq == sel_start.m_line_sequence) { byte_from = std::min(sel_start.m_byte_offset, line_scratch.size()); }
+                std::size_t byte_to = line_scratch.size();
+                if (seq == sel_end.m_line_sequence) { byte_to = std::min(sel_end.m_byte_offset, line_scratch.size()); }
+                const float x0 = row_pos.x + measure_line_prefix_x(line_scratch, byte_from);
+                float x1 = row_pos.x + measure_line_prefix_x(line_scratch, byte_to);
+                if (seq < sel_end.m_line_sequence) { x1 = std::max(x1, x0 + space_width); }
+                if (x1 > x0) {
+                    draw_list->AddRectFilled(ImVec2(x0, row_pos.y), ImVec2(x1, row_pos.y + row_height), k_selection_col32);
+                }
+            }
+            draw_styled_line(line);
+        }
+    }
 
     const std::uint64_t total_lines = m_read_buffer.getTotalLineCount();
-    if (m_auto_scroll and (total_lines != m_last_total_lines or ImGui::GetScrollY() >= ImGui::GetScrollMaxY())) {
+    if (m_auto_scroll and not m_selecting_output and (total_lines != m_last_total_lines or ImGui::GetScrollY() >= ImGui::GetScrollMaxY())) {
         ImGui::SetScrollHereY(1.0f);
     }
     m_last_total_lines = total_lines;
@@ -349,10 +485,17 @@ void ImGuiConsoleView::drawInputBar(con::Console & console, std::string_view pro
             m_completion_dismissed = true;
         } else if (not typed_text.empty()) {
             m_pending_clear_input = true;
+        } else if (this->hasOutputSelection()) {
+            this->clearOutputSelection();
         }
     }
     if (window_focused and ImGui::GetIO().KeyCtrl and ImGui::IsKeyPressed(ImGuiKey_C)) {
-        console_actions.m_trigger_interrupt = true;
+        if (this->hasOutputSelection() and (ImGui::GetIO().KeyShift or not input_active)) {
+            this->copyOutputSelectionToClipboard(std::string_view {m_filter_buffer.data()});
+            if (not ImGui::GetIO().KeyShift) { this->clearOutputSelection(); }
+        } else {
+            console_actions.m_trigger_interrupt = true;
+        }
     }
 
     ImGui::SameLine();
@@ -501,6 +644,50 @@ bool ImGuiConsoleView::shouldApplyCandidateOnEnter(std::string_view typed_text) 
     if (m_candidate_selected_by_key) { return typed_token != cand.getInsertText(); }
     if (typed_token.empty() or typed_token == cand.getLabel() or typed_token == cand.getInsertText()) { return false; }
     return true;
+}
+
+bool ImGuiConsoleView::hasOutputSelection() const noexcept
+{
+    return m_output_selection_start.has_value()
+        and m_output_selection_end.has_value()
+        and *m_output_selection_start != *m_output_selection_end;
+}
+
+void ImGuiConsoleView::clearOutputSelection() noexcept
+{
+    m_output_selection_start.reset();
+    m_output_selection_end.reset();
+    m_selecting_output = false;
+}
+
+std::pair<ImGuiConsoleView::OutputSelectionPoint, ImGuiConsoleView::OutputSelectionPoint> ImGuiConsoleView::normalizedOutputSelection() const noexcept
+{
+    if (not this->hasOutputSelection()) { return {{}, {}}; }
+    if (*m_output_selection_start <= *m_output_selection_end) { return {*m_output_selection_start, *m_output_selection_end}; }
+    return {*m_output_selection_end, *m_output_selection_start};
+}
+
+void ImGuiConsoleView::copyOutputSelectionToClipboard(std::string_view filter) const
+{
+    if (not this->hasOutputSelection()) { return; }
+    const auto [sel_start, sel_end] = this->normalizedOutputSelection();
+    std::string line_scratch;
+    std::string copied;
+    bool first = true;
+    for (const con::StyledLine & line : m_read_buffer) {
+        const std::uint64_t seq = line.getSequence();
+        if (seq < sel_start.m_line_sequence or seq > sel_end.m_line_sequence) { continue; }
+        if (not filter.empty() and not line_matches_filter(line, filter, line_scratch)) { continue; }
+        if (filter.empty()) { flatten_line_text(line, line_scratch); }
+        std::size_t byte_from = 0u;
+        if (seq == sel_start.m_line_sequence) { byte_from = std::min(sel_start.m_byte_offset, line_scratch.size()); }
+        std::size_t byte_to = line_scratch.size();
+        if (seq == sel_end.m_line_sequence) { byte_to = std::min(sel_end.m_byte_offset, line_scratch.size()); }
+        if (not first) { copied.push_back('\n'); }
+        first = false;
+        if (byte_to > byte_from) { copied.append(line_scratch.data() + byte_from, byte_to - byte_from); }
+    }
+    if (not copied.empty()) { ImGui::SetClipboardText(copied.c_str()); }
 }
 
 } // namespace lcf::console_app::imgui_backend

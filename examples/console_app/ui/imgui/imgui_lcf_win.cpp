@@ -327,6 +327,7 @@ bool load_terminal_fonts(ImGuiIO & io, float font_px)
 void init_imgui_style_and_fonts(ImGuiIO & io, float dpi_scale)
 {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
     io.IniFilename = nullptr;
 
     ImGui::StyleColorsDark();
