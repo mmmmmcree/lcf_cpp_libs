@@ -1,4 +1,4 @@
-#include "ui/ui_backend.h"
+#include "ui/ui_surface.h"
 
 #include "ui/imgui/imgui_console_view.h"
 #include "ui/imgui/imgui_lcf_win.h"
@@ -19,23 +19,23 @@ namespace {
 
 namespace ib = imgui_backend;
 
-void draw_pty_quick_tasks(const PtyViewStatus & pty_status, UiActions & actions)
+void draw_console_pty_quick_tasks(const ConsoleProcessStatus & status, UiActions & actions)
 {
     ImGui::Separator();
     const std::string cwd_line = std::format(
         "PTY ({}x{})  |  CWD: {}",
-        pty_status.m_size.getCols(), pty_status.m_size.getRows(), pty_status.m_working_directory);
+        status.m_grid_size.m_cols, status.m_grid_size.m_rows, status.m_working_directory);
     ImGui::TextUnformatted(cwd_line.c_str());
 
-    if (pty_status.m_running) {
-        const std::string active = std::format("Running: {} ({:.1f}s)", pty_status.m_label, pty_status.m_elapsed_seconds);
+    if (status.m_running) {
+        const std::string active = std::format("Running: {} ({:.1f}s)", status.m_label, status.m_elapsed_seconds);
         ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", active.c_str());
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
-        if (ImGui::Button("Stop (Ctrl+C)")) { actions.m_stop_pty = true; }
+        if (ImGui::Button("Stop (Ctrl+C)")) { actions.m_stop_console_pty = true; }
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        if (ImGui::Button("Kill / Detach")) { actions.m_kill_pty = true; }
+        if (ImGui::Button("Kill / Detach")) { actions.m_kill_console_pty = true; }
         return;
     }
 
@@ -88,8 +88,8 @@ public:
 
     UiActions renderMainWindow(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console, const PtyViewStatus & pty_status,
-        TerminalSession & terminal_session,
+        lcf::console::Console & console, const ConsoleProcessStatus & console_process_status,
+        const TerminalEmulator & terminal_emulator, const TerminalStatus & terminal_status,
         bool has_detached_window, bool show_overlay) override
     {
         UiActions actions {};
@@ -109,7 +109,7 @@ public:
         const char * detach_label = "Pop Out Console";
         if (has_detached_window) { detach_label = "Dock Console"; }
         if (ImGui::Button(detach_label)) { actions.m_toggle_detach = true; }
-        draw_pty_quick_tasks(pty_status, actions);
+        draw_console_pty_quick_tasks(console_process_status, actions);
         ImGui::End();
 
         if (not has_detached_window and show_overlay) {
@@ -122,13 +122,13 @@ public:
                 ImVec2(std::max(360.0f, disp_sz.x - pad * 2.0f), std::max(240.0f, disp_sz.y - top_y - pad)),
                 ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Console / Terminal (In-Window)")) {
-                this->drawTabbedPanel(console, pty_status, terminal_session, false, actions);
+                this->drawTabbedPanel(console, console_process_status, terminal_emulator, terminal_status, false, actions);
             } else {
-                m_terminal_view.clearFocus(terminal_session);
+                m_terminal_view.clearFocus(actions.m_terminal);
             }
             ImGui::End();
         } else {
-            m_terminal_view.clearFocus(terminal_session);
+            m_terminal_view.clearFocus(actions.m_terminal);
         }
         this->syncKeyboardNavFlag();
         m_renderer->endFrame();
@@ -137,8 +137,8 @@ public:
 
     UiActions renderDetachedConsole(
         const lcf::win::WindowStateSnapshot & snap, float dt,
-        lcf::console::Console & console, const PtyViewStatus & pty_status,
-        TerminalSession & terminal_session) override
+        lcf::console::Console & console, const ConsoleProcessStatus & console_process_status,
+        const TerminalEmulator & terminal_emulator, const TerminalStatus & terminal_status) override
     {
         UiActions actions {};
         if (not this->beginSurfaceFrame(snap, dt, {0.07f, 0.08f, 0.10f})) { return actions; }
@@ -148,7 +148,7 @@ public:
         constexpr ImGuiWindowFlags k_fill =
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
         if (ImGui::Begin("##detached_console", nullptr, k_fill)) {
-            this->drawTabbedPanel(console, pty_status, terminal_session, true, actions);
+            this->drawTabbedPanel(console, console_process_status, terminal_emulator, terminal_status, true, actions);
         }
         ImGui::End();
         this->syncKeyboardNavFlag();
@@ -157,14 +157,15 @@ public:
     }
 private:
     void drawTabbedPanel(
-        lcf::console::Console & console, const PtyViewStatus & pty_status,
-        TerminalSession & terminal_session, bool is_detached, UiActions & actions)
+        lcf::console::Console & console, const ConsoleProcessStatus & console_process_status,
+        const TerminalEmulator & terminal_emulator, const TerminalStatus & terminal_status,
+        bool is_detached, UiActions & actions)
     {
         if (not ImGui::BeginTabBar("##console_tabs")) { return; }
 
         if (ImGui::BeginTabItem("App Console")) {
-            m_terminal_view.clearFocus(terminal_session);
-            m_console_view.draw(console, pty_status, is_detached, actions);
+            m_terminal_view.clearFocus(actions.m_terminal);
+            m_console_view.draw(console, console_process_status, is_detached, actions);
             ImGui::EndTabItem();
         }
 
@@ -172,7 +173,7 @@ private:
         if (m_select_terminal_tab) { term_flags = ImGuiTabItemFlags_SetSelected; }
         m_select_terminal_tab = false;
         if (ImGui::BeginTabItem("Terminal", nullptr, term_flags)) {
-            m_terminal_view.draw(terminal_session, is_detached, actions);
+            m_terminal_view.draw(terminal_emulator, terminal_status, is_detached, actions);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

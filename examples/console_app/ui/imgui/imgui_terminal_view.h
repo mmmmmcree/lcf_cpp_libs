@@ -1,6 +1,7 @@
 #pragma once
 
-#include "terminal/terminal_session.h"
+#include "ui/ui_types.h"
+#include "vterm/terminal_emulator.h"
 
 #include <vterm/ScreenBuffer.h>
 
@@ -10,30 +11,30 @@
 #include <string>
 #include <utility>
 
-namespace lcf::console_app { struct UiActions; }
-
 namespace lcf::console_app::imgui_backend {
 
-// Dear ImGui 2D canvas over TerminalSession: renders lcf::vterm::ScreenBuffer and forwards key/mouse/paste input.
+// Dear ImGui 2D canvas over TerminalEmulator: renders lcf::vterm::ScreenBuffer and emits input/control intents.
 class ImGuiTerminalView
 {
 public:
-    void draw(TerminalSession & session, bool is_detached, UiActions & actions);
-    void clearFocus(TerminalSession & session);
+    void draw(const TerminalEmulator & emulator, const TerminalStatus & status, bool is_detached, UiActions & actions);
+    void clearFocus(TerminalInputActions & terminal_actions);
     void requestFocus() noexcept { m_focus_next = true; }
     bool wantsKeyboard() const noexcept { return m_focused; }
 private:
-    void drawToolbar(TerminalSession & session, const TerminalViewStatus & status, bool is_detached, UiActions & actions);
-    void syncScreen(TerminalSession & session, const TerminalViewStatus & status, float avail_w, float avail_h, float cell_w, float cell_h);
+    void drawToolbar(const TerminalStatus & status, bool is_detached, UiActions & actions);
+    void syncScreen(
+        const TerminalEmulator & emulator, const TerminalStatus & status,
+        float avail_w, float avail_h, float cell_w, float cell_h, TerminalInputActions & terminal_actions);
     void drawGrid(float origin_x, float origin_y, float cell_w, float cell_h) const;
     void drawCursor(float origin_x, float origin_y, float cell_w, float cell_h) const;
     void handleMouse(
-        TerminalSession & session, float origin_x, float origin_y,
+        TerminalInputActions & terminal_actions, float origin_x, float origin_y,
         float cell_w, float cell_h, bool canvas_hovered);
-    void handleKeyboard(TerminalSession & session);
+    void handleKeyboard(TerminalInputActions & terminal_actions);
     void copySelectionToClipboard();
-    void pasteFromClipboard(TerminalSession & session);
-    void setFocused(TerminalSession & session, bool focused);
+    void pasteFromClipboard(TerminalInputActions & terminal_actions);
+    void setFocused(TerminalInputActions & terminal_actions, bool focused);
     bool hasSelection() const noexcept { return m_sel_start.has_value() and m_sel_end.has_value(); }
     void clearSelection() noexcept { m_sel_start.reset(); m_sel_end.reset(); m_selecting = false; }
     std::pair<lcf::vterm::GridPosition, lcf::vterm::GridPosition> normalizedSelection() const noexcept;

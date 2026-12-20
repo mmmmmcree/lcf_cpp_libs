@@ -1,7 +1,5 @@
 #include "imgui_console_view.h"
 
-#include "ui/ui_backend.h"
-
 #include <console/utils/color.h>
 #include <imgui.h>
 
@@ -17,7 +15,6 @@
 #include <utility>
 
 namespace con = lcf::console;
-namespace pty = lcf::pty;
 namespace stdr = std::ranges;
 
 namespace lcf::console_app::imgui_backend {
@@ -123,13 +120,13 @@ void sync_console_to_imgui(ImGuiInputTextCallbackData & data, const con::Console
     data.CursorPos = static_cast<int>(state.getCursorByteOffset());
 }
 
-pty::TerminalSize measure_terminal_grid(ImVec2 region_size) noexcept
+GridDimensions measure_terminal_grid(ImVec2 region_size) noexcept
 {
     const float char_w = std::max(1.0f, ImGui::CalcTextSize("M").x);
     const float line_h = std::max(1.0f, ImGui::GetTextLineHeight() + k_output_item_spacing.y);
     const auto cols = static_cast<std::uint16_t>(std::clamp(static_cast<int>(std::floor(region_size.x / char_w)), 24, 400));
     const auto rows = static_cast<std::uint16_t>(std::clamp(static_cast<int>(std::floor(region_size.y / line_h)), 6, 120));
-    return pty::TerminalSize {.m_cols = cols, .m_rows = rows};
+    return GridDimensions {.m_cols = cols, .m_rows = rows};
 }
 
 float compute_description_column_x(std::span<const con::CompletionCandidate> visible_candidates, float start_x) noexcept
@@ -145,13 +142,13 @@ float compute_description_column_x(std::span<const con::CompletionCandidate> vis
 
 } // namespace
 
-void ImGuiConsoleView::draw(con::Console & console, const PtyViewStatus & pty_status, bool is_detached, UiActions & actions)
+void ImGuiConsoleView::draw(con::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions)
 {
     const con::InputState input_state = console.copyInputState();
     std::string_view prompt = input_state.getPrompt();
     if (prompt.empty()) { prompt = "> "; }
 
-    this->drawToolbar(console, pty_status, is_detached, actions);
+    this->drawToolbar(console, process_status, is_detached, actions);
     ImGui::Separator();
 
     const bool show_candidates = not m_completion_dismissed and not m_completion.getCandidates().empty();
@@ -165,10 +162,10 @@ void ImGuiConsoleView::draw(con::Console & console, const PtyViewStatus & pty_st
 
     // Revision-gated read: skips internal shared_lock completely when revision is unchanged.
     (void)console.readLines(m_read_buffer);
-    const pty::TerminalSize measured_size = this->drawOutputRegion(footer_height);
+    const GridDimensions measured_size = this->drawOutputRegion(footer_height);
     if (not measured_size.isEmpty() and measured_size != m_last_reported_size) {
         m_last_reported_size = measured_size;
-        actions.m_pty_resize = measured_size;
+        actions.m_console_grid_resize = measured_size;
     }
     ImGui::Separator();
 
@@ -176,7 +173,7 @@ void ImGuiConsoleView::draw(con::Console & console, const PtyViewStatus & pty_st
         this->drawCompletionBar();
         ImGui::Separator();
     }
-    this->drawInputBar(console, prompt, pty_status.m_running);
+    this->drawInputBar(console, prompt, process_status.m_running);
 }
 
 int ImGuiConsoleView::on_input_callback(ImGuiInputTextCallbackData * data)
@@ -186,7 +183,7 @@ int ImGuiConsoleView::on_input_callback(ImGuiInputTextCallbackData * data)
     return ctx_p->m_view_p->handleInputCallback(*data, *ctx_p->m_console_p);
 }
 
-void ImGuiConsoleView::drawToolbar(con::Console & console, const PtyViewStatus & pty_status, bool is_detached, UiActions & actions)
+void ImGuiConsoleView::drawToolbar(con::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions)
 {
     const con::ConsoleSnapshot snapshot = console.getSnapshot();
     if (ImGui::Button("Clear")) { console.clear(con::ConsoleClearFlags::eOutput); }
@@ -209,22 +206,22 @@ void ImGuiConsoleView::drawToolbar(con::Console & console, const PtyViewStatus &
         ImGui::SameLine();
         if (ImGui::Button("Hide (~)")) { actions.m_close_overlay = true; }
     }
-    if (not pty_status.m_running) { return; }
+    if (not process_status.m_running) { return; }
 
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
-    if (ImGui::Button("Stop (^C)")) { actions.m_stop_pty = true; }
+    if (ImGui::Button("Stop (^C)")) { actions.m_stop_console_pty = true; }
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    if (ImGui::Button("Kill")) { actions.m_kill_pty = true; }
+    if (ImGui::Button("Kill")) { actions.m_kill_console_pty = true; }
     ImGui::SameLine();
-    const std::string badge = std::format("[PTY: {} {:.1f}s]", pty_status.m_label, pty_status.m_elapsed_seconds);
+    const std::string badge = std::format("[PTY: {} {:.1f}s]", process_status.m_label, process_status.m_elapsed_seconds);
     ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", badge.c_str());
 }
 
-pty::TerminalSize ImGuiConsoleView::drawOutputRegion(float footer_height)
+GridDimensions ImGuiConsoleView::drawOutputRegion(float footer_height)
 {
-    pty::TerminalSize measured {};
+    GridDimensions measured {};
     if (not ImGui::BeginChild("##scroll_region", ImVec2(0.0f, -footer_height), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
         ImGui::EndChild();
         return measured;

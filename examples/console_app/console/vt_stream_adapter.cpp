@@ -1,4 +1,4 @@
-#include "pty/vt_stream_adapter.h"
+#include "console/vt_stream_adapter.h"
 
 #include <algorithm>
 #include <cstddef>

@@ -1,7 +1,5 @@
 #include "imgui_terminal_view.h"
 
-#include "ui/ui_backend.h"
-
 #include <imgui.h>
 #include <vterm/config/defaults.h>
 #include <vterm/utils/color.h>
@@ -269,11 +267,9 @@ void draw_row_glyphs(
 
 } // namespace
 
-void ImGuiTerminalView::draw(TerminalSession & session, bool is_detached, UiActions & actions)
+void ImGuiTerminalView::draw(const TerminalEmulator & emulator, const TerminalStatus & status, bool is_detached, UiActions & actions)
 {
-    const TerminalViewStatus status = session.getStatus();
-
-    this->drawToolbar(session, status, is_detached, actions);
+    this->drawToolbar(status, is_detached, actions);
     ImGui::Separator();
 
     const float cell_w = std::max(6.0f, ImGui::CalcTextSize("M").x);
@@ -292,21 +288,21 @@ void ImGuiTerminalView::draw(TerminalSession & session, bool is_detached, UiActi
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const ImVec2 canvas_max {canvas_min.x + std::max(1.0f, avail.x), canvas_min.y + std::max(1.0f, avail.y)};
 
-        this->syncScreen(session, status, avail.x, avail.y, cell_w, cell_h);
+        this->syncScreen(emulator, status, avail.x, avail.y, cell_w, cell_h, actions.m_terminal);
         if (not status.m_started_once) {
-            session.startDefaultShell();
+            actions.m_terminal.m_start_default_shell = true;
             m_focus_next = true;
         }
 
         const bool canvas_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
-        this->handleMouse(session, canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h, canvas_hovered);
+        this->handleMouse(actions.m_terminal, canvas_min.x + k_canvas_pad_x, canvas_min.y + k_canvas_pad_y, cell_w, cell_h, canvas_hovered);
         if (m_focus_next) {
             m_focus_next = false;
-            this->setFocused(session, true);
+            this->setFocused(actions.m_terminal, true);
         }
         if (m_focused) {
             ImGui::SetNextFrameWantCaptureKeyboard(true);
-            this->handleKeyboard(session);
+            this->handleKeyboard(actions.m_terminal);
         }
 
         ImDrawList * draw_list = ImGui::GetWindowDrawList();
@@ -322,16 +318,16 @@ void ImGuiTerminalView::draw(TerminalSession & session, bool is_detached, UiActi
     ImGui::EndChild();
 }
 
-void ImGuiTerminalView::clearFocus(TerminalSession & session)
+void ImGuiTerminalView::clearFocus(TerminalInputActions & terminal_actions)
 {
-    this->setFocused(session, false);
+    this->setFocused(terminal_actions, false);
     m_selecting = false;
 }
 
-void ImGuiTerminalView::drawToolbar(TerminalSession & session, const TerminalViewStatus & status, bool is_detached, UiActions & actions)
+void ImGuiTerminalView::drawToolbar(const TerminalStatus & status, bool is_detached, UiActions & actions)
 {
     if (ImGui::Button("Shell")) {
-        session.startDefaultShell();
+        actions.m_terminal.m_start_default_shell = true;
         m_scroll_offset = 0u;
         this->clearSelection();
         m_focus_next = true;
@@ -339,12 +335,12 @@ void ImGuiTerminalView::drawToolbar(TerminalSession & session, const TerminalVie
     ImGui::SameLine();
     if (status.m_running) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
-        if (ImGui::Button("Stop")) { session.stop(); }
+        if (ImGui::Button("Stop")) { actions.m_terminal.m_stop = true; }
         ImGui::PopStyleColor();
         ImGui::SameLine();
     }
     if (ImGui::Button("Clear")) {
-        session.clearScreen();
+        actions.m_terminal.m_clear_screen = true;
         m_scroll_offset = 0u;
         this->clearSelection();
         m_focus_next = true;
@@ -358,7 +354,7 @@ void ImGuiTerminalView::drawToolbar(TerminalSession & session, const TerminalVie
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Paste")) {
-        this->pasteFromClipboard(session);
+        this->pasteFromClipboard(actions.m_terminal);
         m_scroll_offset = 0u;
         m_focus_next = true;
     }
@@ -382,10 +378,10 @@ void ImGuiTerminalView::drawToolbar(TerminalSession & session, const TerminalVie
             badge.append(std::format(" -> {}x{}", m_pending_size->getCols(), m_pending_size->getRows()));
         }
         ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "%s", badge.c_str());
-    } else if (status.m_last_exit.has_value()) {
+    } else if (status.m_last_exit_code.has_value()) {
         const std::string badge = std::format(
             "{} exited ({})  {}x{}",
-            status.m_label, status.m_last_exit->getCode(),
+            status.m_label, *status.m_last_exit_code,
             status.m_size.getCols(), status.m_size.getRows());
         ImGui::TextColored(ImVec4(0.86f, 0.66f, 0.42f, 1.0f), "%s", badge.c_str());
     } else {
@@ -403,9 +399,10 @@ void ImGuiTerminalView::drawToolbar(TerminalSession & session, const TerminalVie
 }
 
 void ImGuiTerminalView::syncScreen(
-    TerminalSession & session, const TerminalViewStatus & status, float avail_w, float avail_h, float cell_w, float cell_h)
+    const TerminalEmulator & emulator, const TerminalStatus & status,
+    float avail_w, float avail_h, float cell_w, float cell_h, TerminalInputActions & terminal_actions)
 {
-    const vt::ScreenBufferCapacity cap = session.getScreenBufferCapacity();
+    const vt::ScreenBufferCapacity cap = emulator.getScreenBufferCapacity();
     if (not m_reserved and cap.getMaxCols() > 0u and cap.getMaxRows() > 0u) {
         (void)m_screen.reserve(cap);
         m_reserved = true;
@@ -419,7 +416,7 @@ void ImGuiTerminalView::syncScreen(
 
     constexpr double k_drag_resize_debounce_seconds = 0.12;
     if (not status.m_started_once or m_committed_size.isEmpty()) {
-        session.resize(desired);
+        terminal_actions.m_resize = desired;
         m_committed_size = desired;
         m_measured_size = desired;
         m_pending_size.reset();
@@ -433,7 +430,7 @@ void ImGuiTerminalView::syncScreen(
         const bool dragging = ImGui::IsMouseDown(ImGuiMouseButton_Left);
         const bool settled = (now - m_size_changed_at) >= k_drag_resize_debounce_seconds;
         if (not dragging or settled) {
-            session.resize(desired);
+            terminal_actions.m_resize = desired;
             m_committed_size = desired;
             m_pending_size.reset();
         }
@@ -442,7 +439,7 @@ void ImGuiTerminalView::syncScreen(
         m_pending_size.reset();
     }
 
-    (void)session.readScreen(m_screen, m_scroll_offset);
+    (void)emulator.readScreen(m_screen, m_scroll_offset);
     m_scroll_offset = m_screen.getScrollOffset();
 }
 
@@ -516,7 +513,7 @@ void ImGuiTerminalView::drawCursor(float origin_x, float origin_y, float cell_w,
 }
 
 void ImGuiTerminalView::handleMouse(
-    TerminalSession & session, float origin_x, float origin_y,
+    TerminalInputActions & terminal_actions, float origin_x, float origin_y,
     float cell_w, float cell_h, bool canvas_hovered)
 {
     const ImGuiIO & io = ImGui::GetIO();
@@ -524,7 +521,7 @@ void ImGuiTerminalView::handleMouse(
         or ImGui::IsMouseClicked(ImGuiMouseButton_Middle)
         or ImGui::IsMouseClicked(ImGuiMouseButton_Right);
     if (any_mouse_clicked) {
-        this->setFocused(session, canvas_hovered);
+        this->setFocused(terminal_actions, canvas_hovered);
     }
 
     const vt::GridPosition cell = mouse_pos_to_cell(
@@ -538,7 +535,7 @@ void ImGuiTerminalView::handleMouse(
             vt::MouseButton wheel_btn = vt::MouseButton::eWheelDown;
             if (io.MouseWheel > 0.0f) { wheel_btn = vt::MouseButton::eWheelUp; }
             for (int i = 0; i < steps; ++i) {
-                session.sendMouse({vt::MouseEventKind::eWheel, wheel_btn, cell, mods});
+                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::eWheel, wheel_btn, cell, mods});
             }
         } else {
             const std::size_t delta = static_cast<std::size_t>(steps) * k_wheel_scroll_lines;
@@ -557,11 +554,11 @@ void ImGuiTerminalView::handleMouse(
         for (const MouseButtonPair & pair : k_mouse_buttons) {
             if (canvas_hovered and ImGui::IsMouseClicked(pair.m_imgui_button)) {
                 m_held_mouse_button = pair.m_vt_button;
-                session.sendMouse({vt::MouseEventKind::ePress, pair.m_vt_button, cell, mods});
+                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::ePress, pair.m_vt_button, cell, mods});
             }
             if (ImGui::IsMouseReleased(pair.m_imgui_button) and m_held_mouse_button == pair.m_vt_button) {
                 m_held_mouse_button = vt::MouseButton::eNone;
-                session.sendMouse({vt::MouseEventKind::eRelease, pair.m_vt_button, cell, mods});
+                terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::eRelease, pair.m_vt_button, cell, mods});
             }
         }
         const bool want_move = m_held_mouse_button != vt::MouseButton::eNone
@@ -569,7 +566,7 @@ void ImGuiTerminalView::handleMouse(
         if (want_move and (not m_has_last_mouse_cell or cell != m_last_mouse_cell)) {
             m_last_mouse_cell = cell;
             m_has_last_mouse_cell = true;
-            session.sendMouse({vt::MouseEventKind::eMove, m_held_mouse_button, cell, mods});
+            terminal_actions.m_mouse_events.push_back({vt::MouseEventKind::eMove, m_held_mouse_button, cell, mods});
         }
         return;
     }
@@ -591,13 +588,13 @@ void ImGuiTerminalView::handleMouse(
             this->copySelectionToClipboard();
             this->clearSelection();
         } else {
-            this->pasteFromClipboard(session);
+            this->pasteFromClipboard(terminal_actions);
             m_scroll_offset = 0u;
         }
     }
 }
 
-void ImGuiTerminalView::handleKeyboard(TerminalSession & session)
+void ImGuiTerminalView::handleKeyboard(TerminalInputActions & terminal_actions)
 {
     const ImGuiIO & io = ImGui::GetIO();
     const vt::KeyModifierFlags mods = current_key_mods(io);
@@ -612,7 +609,7 @@ void ImGuiTerminalView::handleKeyboard(TerminalSession & session)
     if ((io.KeyCtrl and io.KeyShift and ImGui::IsKeyPressed(ImGuiKey_V, true))
         or (io.KeyShift and not io.KeyCtrl and ImGui::IsKeyPressed(ImGuiKey_Insert, true))) {
         if (ImGui::IsKeyPressed(ImGuiKey_V, false) or ImGui::IsKeyPressed(ImGuiKey_Insert, false)) {
-            this->pasteFromClipboard(session);
+            this->pasteFromClipboard(terminal_actions);
             m_scroll_offset = 0u;
         }
         return;
@@ -633,7 +630,7 @@ void ImGuiTerminalView::handleKeyboard(TerminalSession & session)
     bool sent_input = false;
     for (const SpecialKeyMapping & mapping : k_special_key_map) {
         if (not ImGui::IsKeyPressed(mapping.m_imgui_key, true)) { continue; }
-        session.sendKey({mapping.m_vt_key, 0u, mods});
+        terminal_actions.m_keys.push_back({mapping.m_vt_key, 0u, mods});
         sent_input = true;
     }
 
@@ -641,7 +638,7 @@ void ImGuiTerminalView::handleKeyboard(TerminalSession & session)
     if (ctrl_or_alt_only) {
         for (const ModCharMapping & mapping : k_mod_char_map) {
             if (not ImGui::IsKeyPressed(mapping.m_imgui_key, true)) { continue; }
-            session.sendKey({vt::KeyCode::eCharacter, mapping.m_codepoint, mods});
+            terminal_actions.m_keys.push_back({vt::KeyCode::eCharacter, mapping.m_codepoint, mods});
             sent_input = true;
         }
     }
@@ -655,7 +652,7 @@ void ImGuiTerminalView::handleKeyboard(TerminalSession & session)
             utf8_batch.append(utf8.m_bytes.data(), utf8.m_length);
         }
         if (not utf8_batch.empty()) {
-            session.sendText(utf8_batch);
+            terminal_actions.m_text.append(utf8_batch);
             sent_input = true;
         }
     }
@@ -675,17 +672,17 @@ void ImGuiTerminalView::copySelectionToClipboard()
     }
 }
 
-void ImGuiTerminalView::pasteFromClipboard(TerminalSession & session)
+void ImGuiTerminalView::pasteFromClipboard(TerminalInputActions & terminal_actions)
 {
     const char * clip = ImGui::GetClipboardText();
-    if (clip and *clip != '\0') { session.sendPaste(clip); }
+    if (clip and *clip != '\0') { terminal_actions.m_paste = clip; }
 }
 
-void ImGuiTerminalView::setFocused(TerminalSession & session, bool focused)
+void ImGuiTerminalView::setFocused(TerminalInputActions & terminal_actions, bool focused)
 {
     if (m_focused == focused) { return; }
     m_focused = focused;
-    session.sendFocus(m_focused);
+    terminal_actions.m_focus_changed = m_focused;
 }
 
 std::pair<vt::GridPosition, vt::GridPosition> ImGuiTerminalView::normalizedSelection() const noexcept

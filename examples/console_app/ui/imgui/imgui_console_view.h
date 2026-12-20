@@ -1,9 +1,8 @@
 #pragma once
 
-#include "pty/pty_runner.h"
+#include "ui/ui_types.h"
 
 #include <console/Console.h>
-#include <pty/declarations/structs.h>
 
 #include <array>
 #include <cstddef>
@@ -12,8 +11,6 @@
 #include <string_view>
 
 struct ImGuiInputTextCallbackData;
-
-namespace lcf::console_app { struct UiActions; }
 
 namespace lcf::console_app::imgui_backend {
 
@@ -25,7 +22,7 @@ inline constexpr std::size_t k_filter_buffer_bytes = 128u;
 class ImGuiConsoleView
 {
 public:
-    void draw(lcf::console::Console & console, const PtyViewStatus & pty_status, bool is_detached, UiActions & actions);
+    void draw(lcf::console::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions);
 private:
     struct InputCallbackContext
     {
@@ -35,8 +32,8 @@ private:
 
     static int on_input_callback(ImGuiInputTextCallbackData * data);
 
-    void drawToolbar(lcf::console::Console & console, const PtyViewStatus & pty_status, bool is_detached, UiActions & actions);
-    lcf::pty::TerminalSize drawOutputRegion(float footer_height);
+    void drawToolbar(lcf::console::Console & console, const ConsoleProcessStatus & process_status, bool is_detached, UiActions & actions);
+    GridDimensions drawOutputRegion(float footer_height);
     void drawCompletionBar();
     void drawInputBar(lcf::console::Console & console, std::string_view prompt, bool pty_running);
     int handleInputCallback(ImGuiInputTextCallbackData & data, lcf::console::Console & console);
@@ -50,7 +47,7 @@ private:
     std::array<char, k_filter_buffer_bytes> m_filter_buffer {};
     std::size_t m_selected_candidate = 0;
     std::optional<std::size_t> m_pending_candidate_apply {};
-    lcf::pty::TerminalSize m_last_reported_size {};
+    GridDimensions m_last_reported_size {};
     bool m_pending_accept_hint = false;
     bool m_pending_clear_input = false;
     bool m_completion_dismissed = false;

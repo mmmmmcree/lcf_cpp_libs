@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -8,9 +9,9 @@
 
 namespace lcf::console_app {
 
-// Bridges raw ConPTY/POSIX PTY byte streams to lcf::console's 1D ANSI SGR model.
-// Unlike TerminalSession (which feeds raw bytes straight into 2D lcf::vterm), this adapter keeps SGR colors,
-// '\r' progress overwrites, and '\n' line breaks while skipping OSC/cursor noise and answering DSR/DA queries.
+// Layer 1 (zero lcf dependencies): simplifies raw VT byte streams to lcf::console's 1D ANSI SGR model.
+// Unlike 2D lcf::vterm, this adapter preserves SGR colors, '\r' overwrites, and '\n' line breaks while skipping
+// OSC/cursor noise and answering DSR/DA queries so interactive CLI tools remain usable inside the 1D console.
 class VtStreamAdapter
 {
 public:

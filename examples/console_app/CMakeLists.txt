@@ -9,15 +9,28 @@ set(imgui_sources
     "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
 )
 set(console_app_sources
-    console_app_main.cpp
-    commands/app_commands.cpp
-    pty/pty_runner.cpp
-    pty/vt_stream_adapter.cpp
-    terminal/terminal_session.cpp
+    # Entry point
+    main.cpp
+
+    # Layer 1: isolated single-library subsystems
+    console/console_host.cpp
+    console/vt_stream_adapter.cpp
+    pty/pty_process.cpp
+    vterm/terminal_emulator.cpp
+    cli/command_engine.cpp
+
+    # Layer 2: application wiring & pipelines
+    app/console_pty_pipeline.cpp
+    app/terminal_pipeline.cpp
+    app/input_router.cpp
+    app/app_session.cpp
+    app/smoke_test.cpp
+
+    # Layer 3: decoupled presentation (window + console + vterm + ImGui)
     ui/imgui/imgui_console_view.cpp
     ui/imgui/imgui_lcf_win.cpp
     ui/imgui/imgui_terminal_view.cpp
-    ui/imgui/imgui_ui_backend.cpp
+    ui/imgui/imgui_ui_surface.cpp
 )
 set(imgui_backend_defines)
 set(imgui_backend_libs)
